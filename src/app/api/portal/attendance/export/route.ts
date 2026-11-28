@@ -1,6 +1,5 @@
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
-import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/server/auth";
 import { withApi } from "@/lib/server/http";
 import { listAttendance } from "@/lib/server/timekeeping";
@@ -32,11 +31,11 @@ export async function GET(request: Request) {
       doc.setFontSize(14);
       doc.text("My attendance", 40, 36);
       autoTable(doc, { startY: 52, head: [columns], body: rows, styles: { fontSize: 9 }, headStyles: { fillColor: [79, 70, 229] } });
-      return new NextResponse(new Uint8Array(doc.output("arraybuffer")), {
+      return new Response(new Uint8Array(doc.output("arraybuffer")), {
         headers: { "Content-Type": "application/pdf", "Content-Disposition": "attachment; filename=\"my-attendance.pdf\"" },
       });
     }
-    return new NextResponse(csv(columns, rows), {
+    return new Response(csv(columns, rows), {
       headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=\"my-attendance.csv\"" },
     });
   });

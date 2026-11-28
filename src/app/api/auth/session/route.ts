@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { clearSession, establishSession, requireAuth } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
@@ -9,7 +8,7 @@ const schema = z.object({ idToken: z.string().min(20) });
 export async function POST(request: Request) {
   return withApi(async () => {
     const body = await readJson(request, schema);
-    return NextResponse.json(await establishSession(body.idToken));
+    return Response.json(await establishSession(body.idToken));
   });
 }
 
@@ -22,6 +21,6 @@ export async function DELETE() {
       // The cookie can already be missing or expired.
     }
     await clearSession();
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

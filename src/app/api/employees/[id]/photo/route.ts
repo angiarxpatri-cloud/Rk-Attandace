@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { requireUser } from "@/lib/server/auth";
 import { ApiError, withApi } from "@/lib/server/http";
@@ -16,6 +15,6 @@ export async function POST(request: Request, context: Context) {
     const file = await readUploadedFile(form.get("file"));
     const extension = file.contentType === "image/png" ? "png" : file.contentType === "image/webp" ? "webp" : "jpg";
     const saved = await uploadImage(`employee-photos/${id}/profile.${extension}`, file.buffer, file.contentType);
-    return NextResponse.json(await setEmployeePhoto(actor, id, saved.url, saved.path));
+    return Response.json(await setEmployeePhoto(actor, id, saved.url, saved.path));
   });
 }

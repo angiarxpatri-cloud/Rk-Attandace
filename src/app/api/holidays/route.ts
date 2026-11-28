@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { FieldValue } from "firebase-admin/firestore";
 import { requireAdmin } from "@/lib/server/auth";
@@ -15,7 +14,7 @@ export async function GET() {
   return withApi(async () => {
     await requireAdmin();
     const snap = await adminDb().collection("holidays").orderBy("date", "desc").limit(100).get();
-    return NextResponse.json({
+    return Response.json({
       items: snap.docs.map((doc) => ({ id: doc.id, date: String(doc.data().date ?? ""), name: String(doc.data().name ?? "") })),
     });
   });
@@ -28,6 +27,6 @@ export async function POST(request: Request) {
     const ref = adminDb().collection("holidays").doc(input.date);
     await ref.set({ ...input, createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid });
     await audit(actor, { action: "holiday.create", entity: "holidays", entityId: ref.id, summary: `Added holiday ${input.name} on ${input.date}.` });
-    return NextResponse.json({ id: ref.id });
+    return Response.json({ id: ref.id });
   });
 }

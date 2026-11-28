@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { kioskPunchSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
 import { readJson, withApi } from "@/lib/server/http";
@@ -12,6 +11,6 @@ export async function POST(request: Request) {
     const body = await readJson(request, kioskPunchSchema);
     const deviceKey = await readDeviceKey(body.deviceKey);
     rateLimit(`punch:${deviceKey.slice(0, 16)}`, 10, 60_000);
-    return NextResponse.json(await punchKiosk(actor, { ...body, deviceKey }));
+    return Response.json(await punchKiosk(actor, { ...body, deviceKey }));
   });
 }

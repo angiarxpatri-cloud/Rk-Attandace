@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { passwordSchema } from "@/lib/validators";
 import { requireRole } from "@/lib/server/auth";
@@ -14,6 +13,6 @@ export async function POST(request: Request, context: Context) {
     const input = await readJson(request, passwordSchema);
     const password = input.password ?? temporaryPassword();
     await resetPassword(actor, id, password);
-    return NextResponse.json({ ok: true, ...(input.generate ? { temporaryPassword: password } : {}) });
+    return Response.json({ ok: true, ...(input.generate ? { temporaryPassword: password } : {}) });
   });
 }

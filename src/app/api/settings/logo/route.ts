@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/server/auth";
 import { withApi } from "@/lib/server/http";
 import { saveLogo } from "@/lib/server/settings";
@@ -10,6 +9,6 @@ export async function POST(request: Request) {
     const file = await readUploadedFile((await request.formData()).get("file"));
     const extension = file.contentType === "image/png" ? "png" : "jpg";
     const saved = await uploadImage(`company/logo.${extension}`, file.buffer, file.contentType);
-    return NextResponse.json(await saveLogo(actor, saved.url, saved.path));
+    return Response.json(await saveLogo(actor, saved.url, saved.path));
   });
 }

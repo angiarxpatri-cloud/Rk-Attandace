@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { assignShiftSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
@@ -13,6 +12,6 @@ export async function POST(request: Request, context: Context) {
     const { id } = await context.params;
     const input = await readJson(request, assignShiftSchema);
     await assignShift(actor, id, input.employeeIds);
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

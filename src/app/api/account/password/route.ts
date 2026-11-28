@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
 import { withApi } from "@/lib/server/http";
@@ -12,6 +11,6 @@ export async function POST() {
       entityId: actor.uid,
       summary: "Changed their own password.",
     });
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

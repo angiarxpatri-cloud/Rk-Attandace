@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { requireUser } from "@/lib/server/auth";
 import { commitEmployeeImport, previewEmployeeImport } from "@/lib/server/directory";
@@ -13,8 +12,8 @@ export async function POST(request: Request) {
     const name = file.name.toLowerCase();
     if (!name.endsWith(".csv") && !name.endsWith(".xlsx")) throw new ApiError(400, "Upload a .csv or .xlsx file.");
     const buffer = Buffer.from(await file.arrayBuffer());
-    if (form.get("mode") === "commit") return NextResponse.json(await commitEmployeeImport(actor, buffer, file.name));
+    if (form.get("mode") === "commit") return Response.json(await commitEmployeeImport(actor, buffer, file.name));
     const preview = await previewEmployeeImport(buffer, file.name);
-    return NextResponse.json({ total: preview.total, valid: preview.valid, invalid: preview.invalid, rows: preview.rows });
+    return Response.json({ total: preview.total, valid: preview.valid, invalid: preview.invalid, rows: preview.rows });
   });
 }

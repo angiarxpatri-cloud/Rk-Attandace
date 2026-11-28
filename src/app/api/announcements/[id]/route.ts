@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { HR_ROLES } from "@/types";
 import { announcementBaseSchema } from "@/lib/validators";
@@ -14,6 +13,6 @@ export async function PATCH(request: Request, context: Context) {
     const actor = await requireUser(HR_ROLES);
     const { id } = await context.params;
     await updateAnnouncement(actor, id, await readJson(request, patchSchema));
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

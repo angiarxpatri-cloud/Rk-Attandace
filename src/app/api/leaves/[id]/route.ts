@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { leaveDecisionSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
 import { readJson, withApi } from "@/lib/server/http";
@@ -10,6 +9,6 @@ export async function PATCH(request: Request, context: Context) {
   return withApi(async () => {
     const actor = await requireUser();
     const { id } = await context.params;
-    return NextResponse.json(await decideLeave(actor, id, await readJson(request, leaveDecisionSchema)));
+    return Response.json(await decideLeave(actor, id, await readJson(request, leaveDecisionSchema)));
   });
 }

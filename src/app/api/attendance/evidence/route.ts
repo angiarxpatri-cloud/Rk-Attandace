@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/server/auth";
 import { confirmAttendanceEvidence, deleteAttendanceEvidence, openAttendanceEvidence, purgeExpiredEvidence } from "@/lib/server/evidence";
@@ -13,7 +12,7 @@ export async function GET(request: Request) {
     const id = url.searchParams.get("id") || "";
     const parsed = kindSchema.safeParse(url.searchParams.get("kind"));
     if (!id || !parsed.success) throw new ApiError(400, "Choose the punch selfie to open.");
-    return NextResponse.json(await openAttendanceEvidence(actor, id, parsed.data));
+    return Response.json(await openAttendanceEvidence(actor, id, parsed.data));
   });
 }
 
@@ -25,9 +24,9 @@ export async function POST(request: Request) {
       id: z.string().min(1).optional(),
       kind: kindSchema.optional(),
     }));
-    if (input.action === "purge") return NextResponse.json(await purgeExpiredEvidence(actor));
+    if (input.action === "purge") return Response.json(await purgeExpiredEvidence(actor));
     if (!input.id || !input.kind) throw new ApiError(400, "Choose the punch selfie to update.");
-    if (input.action === "confirm") return NextResponse.json(await confirmAttendanceEvidence(actor, input.id, input.kind));
-    return NextResponse.json(await deleteAttendanceEvidence(actor, input.id, input.kind));
+    if (input.action === "confirm") return Response.json(await confirmAttendanceEvidence(actor, input.id, input.kind));
+    return Response.json(await deleteAttendanceEvidence(actor, input.id, input.kind));
   });
 }

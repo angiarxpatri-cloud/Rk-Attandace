@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/auth";
 import { ApiError, withApi } from "@/lib/server/http";
 import { employeeAttendance } from "@/lib/server/insights";
@@ -11,6 +10,6 @@ export async function GET(request: Request) {
     const from = url.searchParams.get("from") || "";
     const to = url.searchParams.get("to") || from;
     if (!employeeId) throw new ApiError(400, "Choose an employee.");
-    return NextResponse.json(await employeeAttendance(employeeId, from, to));
+    return Response.json(await employeeAttendance(employeeId, from, to));
   });
 }

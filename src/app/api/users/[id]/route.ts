@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { userPatchSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
 import { readJson, withApi } from "@/lib/server/http";
@@ -11,6 +10,6 @@ export async function PATCH(request: Request, context: Context) {
     const actor = await requireUser(["super_admin"]);
     const { id } = await context.params;
     await updateUser(actor, id, await readJson(request, userPatchSchema));
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

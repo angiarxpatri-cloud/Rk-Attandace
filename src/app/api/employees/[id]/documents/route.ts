@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { requireUser } from "@/lib/server/auth";
 import { addDocument, listDocuments } from "@/lib/server/directory";
@@ -11,7 +10,7 @@ export async function GET(_request: Request, context: Context) {
     const actor = await requireUser(HR_ROLES);
     void actor;
     const { id } = await context.params;
-    return NextResponse.json({ items: await listDocuments(id) });
+    return Response.json({ items: await listDocuments(id) });
   });
 }
 
@@ -28,6 +27,6 @@ export async function POST(request: Request, context: Context) {
       contentType,
       name: file.name,
     }, String(form.get("kind") || "other"));
-    return NextResponse.json(saved);
+    return Response.json(saved);
   });
 }

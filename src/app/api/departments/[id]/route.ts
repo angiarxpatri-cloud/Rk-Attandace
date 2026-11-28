@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { departmentPatchSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
@@ -11,7 +10,7 @@ export async function PATCH(request: Request, context: Context) {
   return withApi(async () => {
     const actor = await requireUser(HR_ROLES);
     const { id } = await context.params;
-    return NextResponse.json(await updateDepartment(actor, id, await readJson(request, departmentPatchSchema)));
+    return Response.json(await updateDepartment(actor, id, await readJson(request, departmentPatchSchema)));
   });
 }
 
@@ -20,6 +19,6 @@ export async function DELETE(_request: Request, context: Context) {
     const actor = await requireUser(HR_ROLES);
     const { id } = await context.params;
     await deleteDepartment(actor, id);
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

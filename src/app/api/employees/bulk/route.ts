@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { bulkEmployeeSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
@@ -10,6 +9,6 @@ export async function POST(request: Request) {
     const actor = await requireUser(HR_ROLES);
     const input = await readJson(request, bulkEmployeeSchema);
     await bulkEmployeeStatus(actor, input.ids, input.status);
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

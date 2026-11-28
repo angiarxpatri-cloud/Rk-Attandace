@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { kioskLookupSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
 import { readJson, withApi } from "@/lib/server/http";
@@ -12,6 +11,6 @@ export async function POST(request: Request) {
     const body = await readJson(request, kioskLookupSchema);
     const deviceKey = await readDeviceKey(body.deviceKey);
     rateLimit(`lookup:${deviceKey.slice(0, 16)}`, 30, 60_000);
-    return NextResponse.json(await lookupKiosk({ employeeCode: body.employeeCode, deviceKey }));
+    return Response.json(await lookupKiosk({ employeeCode: body.employeeCode, deviceKey }));
   });
 }

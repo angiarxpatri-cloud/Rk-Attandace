@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { announcementSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
@@ -15,13 +14,13 @@ export async function GET() {
       const departmentId = actor.employeeId ? String((await adminDb().collection("employees").doc(actor.employeeId).get()).data()?.departmentId ?? "") : "";
       items = items.filter((item) => item.audience === "all" || item.departmentId === departmentId);
     }
-    return NextResponse.json({ items });
+    return Response.json({ items });
   });
 }
 
 export async function POST(request: Request) {
   return withApi(async () => {
     const actor = await requireUser(HR_ROLES);
-    return NextResponse.json(await createAnnouncement(actor, await readJson(request, announcementSchema)));
+    return Response.json(await createAnnouncement(actor, await readJson(request, announcementSchema)));
   });
 }

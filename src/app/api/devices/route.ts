@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { deviceSchema } from "@/lib/validators";
 import { requireUser } from "@/lib/server/auth";
@@ -8,14 +7,14 @@ import { createDevice, listDevices, setDeviceActive } from "@/lib/server/setting
 export async function GET() {
   return withApi(async () => {
     await requireUser(["super_admin", "hr_admin"]);
-    return NextResponse.json({ items: await listDevices() });
+    return Response.json({ items: await listDevices() });
   });
 }
 
 export async function POST(request: Request) {
   return withApi(async () => {
     const actor = await requireUser(["super_admin", "hr_admin"]);
-    return NextResponse.json(await createDevice(actor, await readJson(request, deviceSchema)));
+    return Response.json(await createDevice(actor, await readJson(request, deviceSchema)));
   });
 }
 
@@ -24,6 +23,6 @@ export async function PATCH(request: Request) {
     const actor = await requireUser(["super_admin", "hr_admin"]);
     const input = await readJson(request, z.object({ id: z.string().min(1), active: z.boolean() }));
     await setDeviceActive(actor, input.id, input.active);
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

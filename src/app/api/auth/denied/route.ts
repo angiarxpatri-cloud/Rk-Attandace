@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { z } from "zod";
 import { audit } from "@/lib/server/audit";
 import { readJson, withApi } from "@/lib/server/http";
@@ -14,6 +13,6 @@ export async function POST(request: Request) {
       entityId: "",
       summary: `Failed sign-in for ${body.email}.`,
     });
-    return NextResponse.json({ ok: true });
+    return Response.json({ ok: true });
   });
 }

@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/server/auth";
 import { withApi } from "@/lib/server/http";
 import { adminDb } from "@/lib/firebase/admin";
@@ -21,6 +20,6 @@ export async function GET() {
         createdAt: iso(data.createdAt),
       };
     });
-    return NextResponse.json({ items });
+    return Response.json({ items });
   });
 }

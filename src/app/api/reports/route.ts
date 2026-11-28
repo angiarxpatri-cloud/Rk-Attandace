@@ -1,7 +1,6 @@
 import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
-import { NextResponse } from "next/server";
 import { HR_ROLES } from "@/types";
 import { requireUser } from "@/lib/server/auth";
 import { withApi } from "@/lib/server/http";
@@ -50,9 +49,9 @@ export async function GET(request: Request) {
     const table = await buildReport(url);
     const format = url.searchParams.get("format") || "json";
     const filename = `${table.filename}.${format === "xlsx" ? "xlsx" : format === "pdf" ? "pdf" : "csv"}`;
-    if (format === "json") return NextResponse.json({ ...table, rows: table.rows.slice(0, 200), preview: true });
+    if (format === "json") return Response.json({ ...table, rows: table.rows.slice(0, 200), preview: true });
     if (format === "csv") {
-      return new NextResponse(csv(table), {
+      return new Response(csv(table), {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
           "Content-Disposition": `attachment; filename="${filename}"`,
@@ -60,14 +59,14 @@ export async function GET(request: Request) {
       });
     }
     if (format === "pdf") {
-      return new NextResponse(pdf(table), {
+      return new Response(pdf(table), {
         headers: {
           "Content-Type": "application/pdf",
           "Content-Disposition": `attachment; filename="${filename}"`,
         },
       });
     }
-    return new NextResponse(await xlsx(table), {
+    return new Response(await xlsx(table), {
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="${filename}"`,
