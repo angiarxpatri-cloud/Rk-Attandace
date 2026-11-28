@@ -44,7 +44,7 @@ export default function ShiftsPage() {
           <Card key={shift.id} className="p-5">
             <div className="flex items-start justify-between">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">{shift.code}</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-brand">{shift.code}</p>
                 <h2 className="mt-1 text-lg font-semibold">{shift.name}</h2>
               </div>
               <StatusBadge value={shift.active ? "active" : "inactive"} />

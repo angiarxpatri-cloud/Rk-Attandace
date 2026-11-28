@@ -23,7 +23,7 @@ export function zonedParts(date: Date, timeZone: string) {
     year: Number(bag.year),
     month: Number(bag.month),
     day: Number(bag.day),
-    hour: Number(bag.hour),
+    hour: bag.hour === "24" ? 0 : Number(bag.hour),
     minute: Number(bag.minute),
   };
 }

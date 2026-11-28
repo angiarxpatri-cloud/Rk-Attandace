@@ -3,22 +3,45 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --app: #f3f6fb;
+  --app: #f8fafc;
   --ink: #0f172a;
   --muted: #64748b;
   --card: #ffffff;
   --line: rgba(15, 23, 42, 0.08);
-  --accent: #2563eb;
-  --navy: #07111f;
+  --accent: #4f46e5;
+  --navy: #111827;
+  --brand: #4f46e5;
+  --brand-ink: #3730a3;
+  --brand-soft: #eef2ff;
   color-scheme: light;
 }
 
+.marketing {
+  --app: #f8fafc;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --card: #ffffff;
+  --line: rgba(15, 23, 42, 0.08);
+  --accent: #4f46e5;
+  --brand: #4f46e5;
+  --brand-ink: #3730a3;
+  --brand-soft: #eef2ff;
+  color-scheme: light;
+  background: #f8fafc;
+  color: #0f172a;
+}
+
 .dark {
-  --app: #070b14;
-  --ink: #e7eefb;
+  --app: #0b1220;
+  --ink: #e2e8f0;
   --muted: #94a3b8;
-  --card: #10182a;
+  --card: #111827;
   --line: rgba(255, 255, 255, 0.08);
+  --accent: #818cf8;
+  --navy: #0b1220;
+  --brand: #818cf8;
+  --brand-ink: #c7d2fe;
+  --brand-soft: rgba(129, 140, 248, 0.16);
   color-scheme: dark;
 }
 
@@ -32,6 +55,9 @@
   --color-line: var(--line);
   --color-accent: var(--accent);
   --color-navy: var(--navy);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
 }
 
 html,
@@ -40,24 +66,57 @@ body {
 }
 
 body {
-  background:
-    radial-gradient(1200px 500px at 100% -10%, rgba(37, 99, 235, 0.08), transparent 50%),
-    var(--app);
+  background: var(--app);
   color: var(--ink);
   font-family: var(--font-geist-sans), Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+  scrollbar-color: rgba(79, 70, 229, 0.35) transparent;
 }
 
 ::selection {
-  background: rgba(37, 99, 235, 0.18);
+  background: rgba(79, 70, 229, 0.18);
 }
 
 input,
 select,
 textarea {
-  accent-color: #2563eb;
+  accent-color: #4f46e5;
+}
+
+main table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.875rem;
+}
+
+main table th,
+main table td {
+  padding: 0.85rem 1rem !important;
+  vertical-align: middle;
+}
+
+main table thead th {
+  background: color-mix(in srgb, var(--brand) 9%, var(--card));
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line);
+}
+
+main table tbody td {
+  border-bottom: 1px solid var(--line);
+}
+
+main table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+main table tbody tr:hover td {
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
 }

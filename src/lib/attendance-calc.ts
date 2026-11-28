@@ -2,7 +2,7 @@ import type { AttendanceStatus, Shift } from "@/types";
 import { minutesFromClock, weekdayFromDateString, zonedParts } from "@/lib/time";
 
 export function scheduledMinutes(shift: Pick<Shift, "startTime" | "endTime" | "breakMinutes">) {
-  let start = minutesFromClock(shift.startTime);
+  const start = minutesFromClock(shift.startTime);
   let end = minutesFromClock(shift.endTime);
   if (end <= start) end += 24 * 60;
   return Math.max(0, end - start - shift.breakMinutes);
@@ -20,9 +20,19 @@ export function lateMinutesFor(checkIn: Date, shift: Pick<Shift, "startTime" | "
   return Math.max(0, arrived - (start + shift.graceMinutes));
 }
 
+export function earlyMinutesFor(checkOut: Date, shift: Pick<Shift, "startTime" | "endTime" | "graceMinutes">, timeZone: string) {
+  const parts = zonedParts(checkOut, timeZone);
+  const left = parts.hour * 60 + parts.minute;
+  const start = minutesFromClock(shift.startTime);
+  const end = minutesFromClock(shift.endTime);
+  const threshold = end <= start ? end + 24 * 60 : end;
+  const departed = end <= start && left < start ? left + 24 * 60 : left;
+  return Math.max(0, threshold - shift.graceMinutes - departed);
+}
+
 export function workedMinutes(checkIn: Date, checkOut: Date, breakMinutes: number) {
   const diff = Math.round((checkOut.getTime() - checkIn.getTime()) / 60000);
-  return Math.max(0, diff - breakMinutes);
+  return Math.max(0, diff - Math.max(0, breakMinutes));
 }
 
 export function resolveAttendance(input: {
@@ -36,12 +46,14 @@ export function resolveAttendance(input: {
 }) {
   const scheduled = scheduledMinutes(input.shift);
   const late = input.onWeeklyOff ? 0 : lateMinutesFor(input.checkIn, input.shift, input.timeZone);
+  const early = input.onWeeklyOff || !input.checkOut ? 0 : earlyMinutesFor(input.checkOut, input.shift, input.timeZone);
   const work = input.checkOut ? workedMinutes(input.checkIn, input.checkOut, input.shift.breakMinutes) : null;
   const fullMin = Math.min(input.fullDayMinMinutes, Math.max(60, Math.round(scheduled * 0.85)));
   const halfMin = Math.min(input.halfDayMinMinutes, Math.max(30, Math.round(scheduled * 0.5)));
 
   let status: AttendanceStatus = "present";
-  if (!input.onWeeklyOff && work != null && work < fullMin) status = "half_day";
+  if (!input.onWeeklyOff && work != null && work < halfMin) status = "absent";
+  else if (!input.onWeeklyOff && work != null && work < fullMin) status = "half_day";
   else if (!input.onWeeklyOff && late > 0) status = "late";
 
   const overtime = input.onWeeklyOff
@@ -53,6 +65,7 @@ export function resolveAttendance(input: {
   return {
     status,
     lateMinutes: late,
+    earlyMinutes: early,
     workMinutes: work,
     overtimeMinutes: overtime,
     openSession: input.checkOut == null,

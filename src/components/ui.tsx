@@ -7,11 +7,11 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const buttonStyles = cva(
-  "inline-flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        primary: "bg-blue-600 text-white shadow-sm shadow-blue-600/20 hover:bg-blue-500",
+        primary: "bg-brand text-white shadow-sm shadow-brand/25 hover:brightness-95",
         secondary: "border border-line bg-card text-ink hover:bg-slate-50 dark:hover:bg-white/5",
         ghost: "text-ink hover:bg-slate-100 dark:hover:bg-white/5",
         danger: "bg-rose-600 text-white hover:bg-rose-500",
@@ -38,7 +38,7 @@ export function Button({
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <section className={cn("rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_32px_rgba(15,23,42,0.04)]", className)}>
+    <section className={cn("rounded-2xl border border-line bg-card shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_32px_rgba(15,23,42,0.06)]", className)}>
       {children}
     </section>
   );
@@ -54,7 +54,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   );
 }
 
-const control = "h-11 w-full rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:bg-[#0c1322]";
+const control = "h-11 w-full rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15 dark:bg-[#0c1610]";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(control, props.className)} />;
@@ -65,16 +65,18 @@ export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
 }
 
 export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={cn(control, "appearance-none bg-[length:16px] bg-[right_12px_center] bg-no-repeat pr-9", props.className)} />;
+  return <select {...props} className={cn(control, props.className)} />;
 }
 
 const badgeTones: Record<string, string> = {
   present: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
   late: "bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-500/10 dark:text-amber-300",
-  half_day: "bg-sky-50 text-sky-800 ring-sky-600/15 dark:bg-sky-500/10 dark:text-sky-300",
+  half_day: "bg-orange-50 text-orange-800 ring-orange-600/15 dark:bg-orange-500/10 dark:text-orange-200",
   absent: "bg-rose-50 text-rose-700 ring-rose-600/15 dark:bg-rose-500/10 dark:text-rose-300",
-  on_leave: "bg-violet-50 text-violet-700 ring-violet-600/15 dark:bg-violet-500/10 dark:text-violet-300",
+  on_leave: "bg-sky-50 text-sky-800 ring-sky-600/15 dark:bg-sky-500/10 dark:text-sky-200",
   weekly_off: "bg-slate-100 text-slate-600 ring-slate-500/10 dark:bg-white/5 dark:text-slate-300",
+  holiday: "bg-violet-50 text-violet-700 ring-violet-600/15 dark:bg-violet-500/10 dark:text-violet-300",
+  incomplete: "bg-orange-50 text-orange-800 ring-orange-600/15 dark:bg-orange-500/10 dark:text-orange-200",
   pending: "bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-500/10 dark:text-amber-300",
   approved: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
   rejected: "bg-rose-50 text-rose-700 ring-rose-600/15 dark:bg-rose-500/10 dark:text-rose-300",
@@ -98,7 +100,7 @@ export function Avatar({ name, src, className }: { name: string; src?: string; c
   const letters = name.split(" ").slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "•";
   if (src) return <img src={src} alt="" className={cn("h-10 w-10 rounded-full object-cover ring-2 ring-white dark:ring-white/10", className)} />;
   return (
-    <span className={cn("grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-500 text-xs font-semibold text-white", className)}>
+    <span className={cn("grid h-10 w-10 place-items-center rounded-full bg-brand text-xs font-semibold text-white", className)}>
       {letters}
     </span>
   );
@@ -111,7 +113,7 @@ export function Skeleton({ className }: { className?: string }) {
 export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-      <div className="mb-4 h-14 w-14 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 ring-1 ring-blue-100 dark:from-blue-500/10 dark:to-indigo-500/10 dark:ring-white/10" />
+      <div className="mb-4 h-14 w-14 rounded-2xl bg-brand-soft ring-1 ring-brand/15" />
       <h3 className="text-base font-semibold">{title}</h3>
       <p className="mt-1 max-w-md text-sm text-muted">{body}</p>
       {action ? <div className="mt-4">{action}</div> : null}
@@ -121,13 +123,13 @@ export function EmptyState({ title, body, action }: { title: string; body: strin
 
 export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode }) {
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="flex flex-col gap-4">
       <div>
-        {eyebrow ? <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-blue-600">{eyebrow}</p> : null}
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-[2rem]">{title}</h1>
-        {description ? <p className="mt-1 max-w-2xl text-sm text-muted">{description}</p> : null}
+        {eyebrow ? <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">{eyebrow}</p> : null}
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
+        {description ? <p className="mt-1 max-w-3xl text-sm leading-6 text-muted">{description}</p> : null}
       </div>
-      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   );
 }

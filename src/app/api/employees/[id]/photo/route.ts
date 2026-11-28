@@ -15,7 +15,7 @@ export async function POST(request: Request, context: Context) {
     const form = await request.formData();
     const file = await readUploadedFile(form.get("file"));
     const extension = file.contentType === "image/png" ? "png" : file.contentType === "image/webp" ? "webp" : "jpg";
-    const saved = await uploadImage(`employees/${id}/profile.${extension}`, file.buffer, file.contentType);
+    const saved = await uploadImage(`employee-photos/${id}/profile.${extension}`, file.buffer, file.contentType);
     return NextResponse.json(await setEmployeePhoto(actor, id, saved.url, saved.path));
   });
 }

@@ -61,8 +61,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refresh,
     async signIn(email, password) {
       const credential = await signInWithEmailAndPassword(firebaseAuth(), email, password);
-      const idToken = await credential.user.getIdToken(true);
-      await api("/api/auth/session", { method: "POST", body: JSON.stringify({ idToken }) });
+      let idToken = await credential.user.getIdToken(true);
+      const session = await api<{ refresh?: boolean }>("/api/auth/session", { method: "POST", body: JSON.stringify({ idToken }) });
+      if (session.refresh) {
+        idToken = await credential.user.getIdToken(true);
+        await api("/api/auth/session", { method: "POST", body: JSON.stringify({ idToken }) });
+      }
       const result = await api<{ user: SessionUser }>("/api/auth/me");
       setUser(result.user);
       return result.user;

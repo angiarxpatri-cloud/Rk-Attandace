@@ -22,15 +22,62 @@ export function assertImage(buffer: Buffer, contentType: string) {
   if (buffer.length > MAX_BYTES) throw new ApiError(400, "Image must be smaller than 1.5 MB.");
 }
 
+export function assertDocument(buffer: Buffer, contentType: string) {
+  if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+    throw new ApiError(400, "Upload a PDF, JPG, PNG, or WebP file.");
+  }
+  if (buffer.length < 32) throw new ApiError(400, "The file looks empty.");
+  if (buffer.length > 5_000_000) throw new ApiError(400, "Document must be smaller than 5 MB.");
+}
+
+function raiseStorageError(error: unknown): never {
+  const message = error instanceof Error ? error.message : "";
+  if (message.includes("bucket does not exist") || message.includes("billing account")) {
+    throw new ApiError(503, "File storage is not ready. Enable Firebase Storage and billing for this project, then try the upload again.");
+  }
+  throw error;
+}
+
+async function saveObject(path: string, buffer: Buffer, metadata: { contentType: string; metadata?: Record<string, string> }) {
+  try {
+    await adminBucket().file(path).save(buffer, { resumable: false, metadata });
+  } catch (error) {
+    raiseStorageError(error);
+  }
+}
+
+export async function uploadPrivate(path: string, buffer: Buffer, contentType: string) {
+  await saveObject(path, buffer, { contentType });
+  return { path };
+}
+
+export async function signedReadUrl(path: string) {
+  try {
+    const [url] = await adminBucket().file(path).getSignedUrl({
+      action: "read",
+      expires: Date.now() + 10 * 60 * 1000,
+    });
+    return url;
+  } catch (error) {
+    raiseStorageError(error);
+  }
+}
+
+export async function deleteStoredFile(path: string) {
+  if (!path) return;
+  try {
+    await adminBucket().file(path).delete({ ignoreNotFound: true });
+  } catch (error) {
+    raiseStorageError(error);
+  }
+}
+
 export async function uploadImage(path: string, buffer: Buffer, contentType: string) {
   const bucket = adminBucket();
   const token = randomUUID();
-  await bucket.file(path).save(buffer, {
-    resumable: false,
-    metadata: {
-      contentType,
-      metadata: { firebaseStorageDownloadTokens: token },
-    },
+  await saveObject(path, buffer, {
+    contentType,
+    metadata: { firebaseStorageDownloadTokens: token },
   });
   const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
   return { path, url };

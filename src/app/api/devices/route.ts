@@ -21,7 +21,7 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   return withApi(async () => {
-    const actor = await requireUser(["super_admin"]);
+    const actor = await requireUser(["super_admin", "hr_admin"]);
     const input = await readJson(request, z.object({ id: z.string().min(1), active: z.boolean() }));
     await setDeviceActive(actor, input.id, input.active);
     return NextResponse.json({ ok: true });

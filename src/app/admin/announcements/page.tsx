@@ -22,7 +22,7 @@ export default function AnnouncementsPage() {
           <Card key={item.id} className="p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs uppercase tracking-wide text-blue-600">{item.pinned ? "Pinned · " : ""}{item.audience === "all" ? "Everyone" : "Department"}</p>
+                <p className="text-xs uppercase tracking-wide text-brand">{item.pinned ? "Pinned · " : ""}{item.audience === "all" ? "Everyone" : "Department"}</p>
                 <h2 className="mt-1 text-lg font-semibold">{item.title}</h2>
                 <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{item.body}</p>
                 <p className="mt-3 text-xs text-muted">{item.authorName} · {formatCompanyDateTime(item.createdAt, settings.data?.settings.timezone || "Asia/Kolkata")}</p>

@@ -14,7 +14,9 @@ export type AttendanceStatus =
   | "half_day"
   | "absent"
   | "on_leave"
-  | "weekly_off";
+  | "weekly_off"
+  | "holiday"
+  | "incomplete";
 export type AttendanceSource = "kiosk" | "manual";
 
 export type SessionUser = {
@@ -53,10 +55,13 @@ export type CompanySettings = {
   halfDayMinMinutes: number;
   fullDayMinMinutes: number;
   leavePolicy: LeavePolicy;
+  employeeIdPrefix: string;
   attendanceDevice: {
     allowKiosk: boolean;
     requireSelfie: boolean;
     requireFacePresence: boolean;
+    manualVerificationFallback: boolean;
+    evidenceRetentionDays: number;
   };
   updatedAt?: string | null;
 };
@@ -72,6 +77,9 @@ export type Department = {
   name: string;
   code: string;
   description: string;
+  headEmployeeId: string;
+  headName?: string;
+  employeeCount?: number;
   active: boolean;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -81,6 +89,7 @@ export type Designation = {
   id: string;
   name: string;
   level: string;
+  departmentId: string;
   active: boolean;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -119,6 +128,15 @@ export type Employee = {
   photoPath: string;
   emergencyContactName: string;
   emergencyContactPhone: string;
+  bloodGroup: string;
+  personalEmail: string;
+  permanentAddress: string;
+  reportingManagerId: string;
+  reportingManagerName?: string;
+  employeeCategory: string;
+  workLocation: string;
+  probationMonths: number;
+  loginEnabled: boolean;
   status: EmployeeStatus;
   authUid: string | null;
   weeklyOff: number[];
@@ -127,6 +145,17 @@ export type Employee = {
   departmentName?: string;
   designationName?: string;
   shiftName?: string;
+};
+
+export type EmployeeDocument = {
+  id: string;
+  employeeId: string;
+  name: string;
+  kind: "resume" | "aadhaar" | "pan" | "education" | "experience" | "other";
+  path: string;
+  contentType: string;
+  size: number;
+  createdAt?: string | null;
 };
 
 export type LeaveBucket = { allocated: number; used: number };
@@ -152,7 +181,9 @@ export type LeaveApplication = {
   startDate: string;
   endDate: string;
   days: number;
+  halfDay: boolean;
   reason: string;
+  attachmentName: string;
   status: LeaveStatus;
   reviewerId: string;
   reviewerName: string;
@@ -169,6 +200,8 @@ export type AttendanceCorrection = {
   at: string;
 };
 
+export type EvidenceStatus = "none" | "unverified" | "face_verified" | "hr_verified";
+
 export type AttendanceRecord = {
   id: string;
   employeeId: string;
@@ -183,8 +216,13 @@ export type AttendanceRecord = {
   checkOutAt: string | null;
   checkInPhotoURL: string;
   checkOutPhotoURL: string;
+  checkInEvidence: boolean;
+  checkOutEvidence: boolean;
+  checkInVerificationStatus: EvidenceStatus;
+  checkOutVerificationStatus: EvidenceStatus;
   status: AttendanceStatus;
   lateMinutes: number;
+  earlyMinutes: number;
   workMinutes: number | null;
   overtimeMinutes: number;
   openSession: boolean;
@@ -239,6 +277,8 @@ export type KioskDevice = {
   location: string;
   active: boolean;
   lastSeenAt: string | null;
+  lastEvent?: string;
+  activity?: { at: string; employeeCode: string; action: string }[];
   createdAt?: string | null;
 };
 
@@ -248,9 +288,11 @@ export type DirectoryUser = {
   displayName: string;
   role: UserRole;
   employeeId: string | null;
+  departmentId?: string;
   active: boolean;
   photoURL: string;
   createdAt?: string | null;
+  lastLoginAt?: string | null;
 };
 
 export type ReportTable = {

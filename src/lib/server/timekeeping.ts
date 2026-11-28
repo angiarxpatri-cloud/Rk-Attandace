@@ -2,16 +2,16 @@ import "server-only";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { resolveAttendance } from "@/lib/attendance-calc";
-import { addDays, companyToday, companyYear, countBusinessDays, zonedDateTimeToUtc } from "@/lib/time";
+import { addDays, companyToday, companyYear, countBusinessDays, minutesFromClock, zonedDateTimeToUtc } from "@/lib/time";
 import type { CorrectionInput, LeaveInput } from "@/lib/validators";
 import type { AttendanceRecord, CompanySettings, Employee, LeaveBalance, SessionUser, Shift } from "@/types";
 import { audit } from "@/lib/server/audit";
-import { verifyAttendanceSelfie } from "@/lib/server/face";
+import { FaceVerificationService } from "@/lib/server/face-service";
 import { ApiError } from "@/lib/server/http";
 import { asDate, mapAttendance, mapBalance, mapEmployee, mapLeave, mapShift } from "@/lib/server/mappers";
 import { notifyRoles, notifyUser } from "@/lib/server/notify";
 import { requireDevice, getSettings } from "@/lib/server/settings";
-import { decodeDataUrl, uploadImage } from "@/lib/server/storage";
+import { assertDocument, decodeDataUrl, signedReadUrl, uploadPrivate } from "@/lib/server/storage";
 
 const HR: SessionUser["role"][] = ["super_admin", "hr_admin"];
 
@@ -59,12 +59,31 @@ async function finalizeRecord(id: string, settings: CompanySettings, shift: Shif
   await ref.set({
     status: metrics.status,
     lateMinutes: metrics.lateMinutes,
+    earlyMinutes: metrics.earlyMinutes,
     workMinutes: metrics.workMinutes,
     overtimeMinutes: metrics.overtimeMinutes,
     openSession: metrics.openSession,
     onWeeklyOff,
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
+}
+
+function crossesMidnight(shift: Shift) {
+  return minutesFromClock(shift.endTime) <= minutesFromClock(shift.startTime);
+}
+
+async function attendanceTarget(employeeId: string, today: string, shift: Shift) {
+  const todayRef = adminDb().collection("attendance").doc(`${employeeId}_${today}`);
+  const todaySnap = await todayRef.get();
+  if (todaySnap.data()?.checkInAt) return { ref: todayRef, date: today, data: todaySnap.data() };
+  if (crossesMidnight(shift)) {
+    const yesterday = addDays(today, -1);
+    const previousRef = adminDb().collection("attendance").doc(`${employeeId}_${yesterday}`);
+    const previousSnap = await previousRef.get();
+    const previous = previousSnap.data();
+    if (previous?.checkInAt && !previous.checkOutAt) return { ref: previousRef, date: yesterday, data: previous };
+  }
+  return { ref: todayRef, date: today, data: todaySnap.data() };
 }
 
 async function findEmployeeByCode(code: string) {
@@ -79,9 +98,10 @@ export async function lookupKiosk(input: { employeeCode: string; deviceKey: stri
   const device = await requireDevice(input.deviceKey);
   const employee = await findEmployeeByCode(input.employeeCode);
   if (employee.status !== "active") throw new ApiError(403, "This employee profile is not active.");
-  const date = companyToday(settings.timezone);
-  const recordSnap = await adminDb().collection("attendance").doc(`${employee.id}_${date}`).get();
-  const record = recordSnap.exists ? mapAttendance(recordSnap.id, recordSnap.data() ?? {}) : null;
+  const today = companyToday(settings.timezone);
+  const shift = await loadShift(employee.shiftId, settings);
+  const target = await attendanceTarget(employee.id, today, shift);
+  const record = target.data ? mapAttendance(target.ref.id, target.data) : null;
   const nextAction = !record?.checkInAt ? "check_in" : !record.checkOutAt ? "check_out" : "completed";
   const [department, designation, shiftSnap] = await Promise.all([
     adminDb().collection("departments").doc(employee.departmentId).get(),
@@ -96,6 +116,8 @@ export async function lookupKiosk(input: { employeeCode: string; deviceKey: stri
     logoURL: settings.logoURL,
     requireSelfie: settings.attendanceDevice.requireSelfie,
     requireFacePresence: settings.attendanceDevice.requireFacePresence,
+    manualFallback: settings.attendanceDevice.manualVerificationFallback,
+    verification: FaceVerificationService.status(),
     employee: {
       id: employee.id,
       employeeCode: employee.employeeCode,
@@ -122,7 +144,9 @@ export async function punchKiosk(actor: SessionUser, input: {
   const employee = await findEmployeeByCode(input.employeeCode);
   if (employee.status !== "active") throw new ApiError(403, "This employee profile is not active.");
   const shift = await loadShift(employee.shiftId, settings);
-  const date = companyToday(settings.timezone);
+  const today = companyToday(settings.timezone);
+  const target = await attendanceTarget(employee.id, today, shift);
+  const date = target.date;
   const onWeeklyOff = !expectedToWork(date, employee, shift, settings);
   const image = input.imageBase64 ? decodeDataUrl(input.imageBase64) : null;
   if (settings.attendanceDevice.requireSelfie && !image) throw new ApiError(400, "A live selfie is required before attendance can be recorded.");
@@ -136,7 +160,7 @@ export async function punchKiosk(actor: SessionUser, input: {
   };
   let photo: { path: string; url: string } | null = null;
   if (image) {
-    verification = await verifyAttendanceSelfie({
+    verification = await FaceVerificationService.verifyFace({
       selfie: image.buffer,
       contentType: image.contentType,
       referenceUrl: employee.photoURL,
@@ -150,14 +174,16 @@ export async function punchKiosk(actor: SessionUser, input: {
       });
       throw new ApiError(403, verification.detail);
     }
-    photo = await uploadImage(
-      `attendance/${employee.id}/${date}/${input.expectedAction}-${Date.now()}.jpg`,
-      image.buffer,
-      image.contentType,
-    );
+    const folder = input.expectedAction === "check_in" ? "check-in" : "check-out";
+    const path = `attendance-evidence/${employee.id}/${date}/${folder}/${Date.now()}.jpg`;
+    await uploadPrivate(path, image.buffer, image.contentType);
+    photo = { path, url: "" };
   }
+  const evidenceStatus = verification.identityMatched === true && verification.livenessPassed === true
+    ? "face_verified"
+    : photo ? "unverified" : "none";
 
-  const ref = adminDb().collection("attendance").doc(`${employee.id}_${date}`);
+  const ref = target.ref;
   const action = await adminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const data = snap.data();
@@ -182,6 +208,8 @@ export async function punchKiosk(actor: SessionUser, input: {
         checkInPhotoPath: photo?.path ?? "",
         checkOutPhotoURL: "",
         checkOutPhotoPath: "",
+        checkInVerificationStatus: evidenceStatus,
+        checkOutVerificationStatus: "none",
         openSession: true,
         source: "kiosk",
         verification,
@@ -198,6 +226,7 @@ export async function punchKiosk(actor: SessionUser, input: {
         checkOutPhotoURL: photo?.url ?? "",
         checkOutPhotoPath: photo?.path ?? "",
         checkOutVerification: verification,
+        checkOutVerificationStatus: evidenceStatus,
         openSession: false,
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -222,6 +251,14 @@ export async function punchKiosk(actor: SessionUser, input: {
     entityId: ref.id,
     summary: `${employee.fullName} ${action === "check_in" ? "checked in" : "checked out"} at ${device.name}.`,
   });
+  const deviceRef = adminDb().collection("kioskDevices").doc(device.id);
+  const deviceSnap = await deviceRef.get();
+  const previous = Array.isArray(deviceSnap.data()?.activity) ? deviceSnap.data()?.activity as unknown[] : [];
+  await deviceRef.set({
+    lastEvent: `${employee.employeeCode} ${action === "check_in" ? "checked in" : "checked out"}`,
+    activity: [{ at: new Date().toISOString(), employeeCode: employee.employeeCode, action }, ...previous].slice(0, 20),
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
   return { action, record: saved, verification, serverTime: saved.checkOutAt ?? saved.checkInAt };
 }
 
@@ -249,20 +286,23 @@ export async function listAttendance(actor: SessionUser, url: URL) {
 }
 
 export async function correctAttendance(actor: SessionUser, input: CorrectionInput) {
-  if (!input.checkIn && !input.checkOut) throw new ApiError(400, "Enter a check-in time, a check-out time, or both.");
+  if (!input.checkIn && !input.checkOut && !input.status) throw new ApiError(400, "Enter a time or choose a status.");
   const settings = await getSettings();
   const employeeSnap = await adminDb().collection("employees").doc(input.employeeId).get();
   if (!employeeSnap.exists) throw new ApiError(404, "Employee was not found.");
   const employee = mapEmployee(employeeSnap.id, employeeSnap.data() ?? {});
   const shift = await loadShift(employee.shiftId, settings);
   const onWeeklyOff = !expectedToWork(input.date, employee, shift, settings);
-  let checkIn = input.checkIn ? zonedDateTimeToUtc(input.date, input.checkIn, settings.timezone) : null;
+  const checkIn = input.checkIn ? zonedDateTimeToUtc(input.date, input.checkIn, settings.timezone) : null;
   let checkOut = input.checkOut ? zonedDateTimeToUtc(input.date, input.checkOut, settings.timezone) : null;
   if (checkIn && checkOut && checkOut <= checkIn) checkOut = zonedDateTimeToUtc(addDays(input.date, 1), input.checkOut, settings.timezone);
   if (checkIn && checkOut && checkOut <= checkIn) throw new ApiError(400, "Check-out must be after check-in.");
 
   const ref = adminDb().collection("attendance").doc(`${employee.id}_${input.date}`);
   const existing = await ref.get();
+  const previous = existing.data();
+  const checkInAt = checkIn ? Timestamp.fromDate(checkIn) : previous?.checkInAt ?? null;
+  const checkOutAt = input.checkOut ? (checkOut ? Timestamp.fromDate(checkOut) : null) : previous?.checkOutAt ?? null;
   await ref.set({
     employeeId: employee.id,
     authUid: employee.authUid,
@@ -271,11 +311,11 @@ export async function correctAttendance(actor: SessionUser, input: CorrectionInp
     departmentId: employee.departmentId,
     shiftId: employee.shiftId,
     date: input.date,
-    checkInAt: checkIn ? Timestamp.fromDate(checkIn) : existing.data()?.checkInAt ?? null,
-    checkOutAt: checkOut ? Timestamp.fromDate(checkOut) : null,
+    checkInAt,
+    checkOutAt,
     checkInPhotoURL: existing.data()?.checkInPhotoURL ?? "",
     checkOutPhotoURL: existing.data()?.checkOutPhotoURL ?? "",
-    openSession: Boolean(checkIn && !checkOut),
+    openSession: Boolean(checkInAt) && !checkOutAt,
     onWeeklyOff,
     source: "manual",
     verification: {
@@ -295,6 +335,31 @@ export async function correctAttendance(actor: SessionUser, input: CorrectionInp
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
   await finalizeRecord(ref.id, settings, shift, onWeeklyOff);
+  if (input.status) {
+    await ref.set({ status: input.status, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+  const after = (await ref.get()).data() ?? {};
+  await adminDb().collection("attendanceCorrections").add({
+    attendanceId: ref.id,
+    employeeId: employee.id,
+    date: input.date,
+    actorUid: actor.uid,
+    actorName: actor.displayName,
+    reason: input.reason,
+    note: input.note ?? "",
+    before: {
+      checkInAt: previous?.checkInAt ?? null,
+      checkOutAt: previous?.checkOutAt ?? null,
+      status: previous?.status ?? null,
+      verification: previous?.verification ?? null,
+    },
+    after: {
+      checkInAt: after.checkInAt ?? null,
+      checkOutAt: after.checkOutAt ?? null,
+      status: after.status ?? null,
+    },
+    createdAt: FieldValue.serverTimestamp(),
+  });
   await notifyUser(employee.authUid, {
     title: "Attendance corrected",
     body: `HR updated your attendance for ${input.date}. ${input.reason}`,
@@ -356,8 +421,12 @@ export async function applyLeave(actor: SessionUser, input: LeaveInput) {
   const settings = await getSettings();
   const shift = await loadShift(employee.shiftId, settings);
   const offs = employee.weeklyOff.length ? employee.weeklyOff : shift.weeklyOff;
-  const days = countBusinessDays(input.startDate, input.endDate, [...new Set([...offs, ...[0, 1, 2, 3, 4, 5, 6].filter((day) => !settings.workingDays.includes(day))])]);
+  let days = countBusinessDays(input.startDate, input.endDate, [...new Set([...offs, ...[0, 1, 2, 3, 4, 5, 6].filter((day) => !settings.workingDays.includes(day))])]);
   if (days < 1) throw new ApiError(400, "That range only covers weekly offs or non-working days.");
+  if (input.halfDay) {
+    if (input.startDate !== input.endDate) throw new ApiError(400, "A half day must start and end on the same date.");
+    days = 0.5;
+  }
 
   const existing = await adminDb().collection("leaveApplications").where("employeeId", "==", employeeId).get();
   const overlap = existing.docs.map((doc) => mapLeave(doc.id, doc.data())).find((leave) =>
@@ -389,7 +458,9 @@ export async function applyLeave(actor: SessionUser, input: LeaveInput) {
     startDate: input.startDate,
     endDate: input.endDate,
     days,
+    halfDay: input.halfDay === true,
     reason: input.reason,
+    attachmentName: "",
     status: "pending",
     reviewerId: "",
     reviewerName: "",
@@ -406,6 +477,34 @@ export async function applyLeave(actor: SessionUser, input: LeaveInput) {
   });
   await audit(actor, { action: "leave.apply", entity: "leaveApplications", entityId: ref.id, summary: `${employee.fullName} applied for leave.` });
   return { id: ref.id, days };
+}
+
+export async function attachLeaveFile(actor: SessionUser, id: string, file: { buffer: Buffer; contentType: string; name: string }) {
+  if (actor.role !== "employee" || !actor.employeeId) throw new ApiError(403, "Only the employee can attach a file to their own request.");
+  const ref = adminDb().collection("leaveApplications").doc(id);
+  const snap = await ref.get();
+  if (!snap.exists) throw new ApiError(404, "Leave request was not found.");
+  const leave = mapLeave(snap.id, snap.data() ?? {});
+  if (leave.employeeId !== actor.employeeId) throw new ApiError(403, "You can only attach a file to your own request.");
+  if (leave.status !== "pending") throw new ApiError(409, "Files can only be added while the request is pending.");
+  assertDocument(file.buffer, file.contentType);
+  const cleanName = file.name.replace(/[^\w.\- ]+/g, "").slice(0, 80) || "supporting-document";
+  const path = `employee-documents/${actor.employeeId}/leave-${id}-${cleanName}`;
+  await uploadPrivate(path, file.buffer, file.contentType);
+  await ref.set({ attachmentPath: path, attachmentName: cleanName, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await audit(actor, { action: "leave.attachment", entity: "leaveApplications", entityId: id, summary: "Added a supporting document to a leave request." });
+  return { name: cleanName };
+}
+
+export async function openLeaveFile(actor: SessionUser, id: string) {
+  const snap = await adminDb().collection("leaveApplications").doc(id).get();
+  if (!snap.exists) throw new ApiError(404, "Leave request was not found.");
+  const leave = mapLeave(snap.id, snap.data() ?? {});
+  const hr = actor.role === "super_admin" || actor.role === "hr_admin";
+  if (!hr && actor.employeeId !== leave.employeeId) throw new ApiError(403, "You can only open your own leave document.");
+  const path = String(snap.data()?.attachmentPath ?? "");
+  if (!path) throw new ApiError(404, "This request has no supporting document.");
+  return { url: await signedReadUrl(path), name: leave.attachmentName || "document" };
 }
 
 export async function decideLeave(actor: SessionUser, id: string, input: { status: "approved" | "rejected" | "cancelled"; reviewerNote: string }) {

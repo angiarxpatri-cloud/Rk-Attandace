@@ -17,10 +17,13 @@ export function defaultSettings(companyName = "RK Life Care Inc", timezone = "As
     halfDayMinMinutes: 240,
     fullDayMinMinutes: 420,
     leavePolicy: { casual: 8, sick: 8, earned: 12, unpaid: 0 },
+    employeeIdPrefix: "EMP",
     attendanceDevice: {
       allowKiosk: true,
       requireSelfie: true,
       requireFacePresence: false,
+      manualVerificationFallback: true,
+      evidenceRetentionDays: 180,
     },
   };
 }

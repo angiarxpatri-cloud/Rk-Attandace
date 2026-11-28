@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
-import { Button, Card, Dialog, EmptyState, Field, PageHeader, Select, StatusBadge, Textarea } from "@/components/ui";
+import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge, Textarea } from "@/components/ui";
 import { patchJson, postJson } from "@/lib/api";
 import { LEAVE_LABELS } from "@/lib/labels";
 import { formatCompanyDate } from "@/lib/time";
@@ -29,7 +29,7 @@ export default function LeavesPage() {
       <PageHeader eyebrow="Time" title="Leave" description="Casual, sick, earned, and unpaid leave. Balance is reserved while a request is pending and deducted only when HR approves." actions={<Button onClick={() => setApplyOpen(true)}>Record a request</Button>} />
       <div className="flex gap-2">
         {["pending", "approved", "rejected", "cancelled", ""].map((item) => (
-          <button key={item || "all"} onClick={() => setStatus(item)} className={`rounded-full px-3 py-1.5 text-sm capitalize ${status === item ? "bg-blue-600 text-white" : "bg-card ring-1 ring-line"}`}>{item || "All"}</button>
+          <button key={item || "all"} onClick={() => setStatus(item)} className={`rounded-full px-3 py-1.5 text-sm capitalize ${status === item ? "bg-brand text-white" : "bg-card ring-1 ring-line"}`}>{item || "All"}</button>
         ))}
       </div>
       <Card>
@@ -75,8 +75,8 @@ export default function LeavesPage() {
         }}>
           <Field label="Employee"><Select name="employeeId" required><option value="">Select</option>{people.data?.items.map((person) => <option key={person.id} value={person.id}>{person.fullName}</option>)}</Select></Field>
           <Field label="Type"><Select name="type"><option value="casual">Casual</option><option value="sick">Sick</option><option value="earned">Earned</option><option value="unpaid">Unpaid</option></Select></Field>
-          <Field label="From"><input name="startDate" type="date" required className="h-11 w-full rounded-xl border border-line bg-white px-3 text-sm dark:bg-[#0c1322]" /></Field>
-          <Field label="To"><input name="endDate" type="date" required className="h-11 w-full rounded-xl border border-line bg-white px-3 text-sm dark:bg-[#0c1322]" /></Field>
+          <Field label="From"><Input name="startDate" type="date" required /></Field>
+          <Field label="To"><Input name="endDate" type="date" required /></Field>
           <Field label="Reason"><Textarea name="reason" required /></Field>
           <Button type="submit">Submit request</Button>
         </form>

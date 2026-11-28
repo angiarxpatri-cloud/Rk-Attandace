@@ -1,13 +1,14 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmployeeForm } from "@/components/employee-form";
 import { useAuth } from "@/components/auth-provider";
 import { useApiData } from "@/components/use-api";
 import { Avatar, Button, Card, Dialog, EmptyState, StatusBadge } from "@/components/ui";
 import { api, patchJson } from "@/lib/api";
+import type { EmployeeDocument } from "@/types";
 import { ATTENDANCE_LABELS, EMPLOYMENT_LABELS, LEAVE_LABELS } from "@/lib/labels";
 import { formatCompanyDate, formatCompanyTime } from "@/lib/time";
 import { formatMinutes } from "@/lib/utils";
@@ -15,6 +16,7 @@ import type { AttendanceRecord, Department, Designation, Employee, LeaveApplicat
 import type { EmployeeInput } from "@/lib/validators";
 
 type Bundle = {
+  summary: { present: number; absent: number; leaveDays: number; attendancePercentage: number };
   employee: Employee;
   shift: Shift | null;
   balances: LeaveBalance;
@@ -29,14 +31,36 @@ export default function EmployeeProfilePage() {
   const { user } = useAuth();
   const { data, error, loading, reload } = useApiData<Bundle>(`/api/employees/${params.id}`);
   const org = useApiData<{ departments: Department[]; designations: Designation[]; shifts: Shift[] }>("/api/org");
-  const [tab, setTab] = useState<"profile" | "attendance" | "leave" | "edit">("profile");
+  const people = useApiData<{ items: Employee[] }>("/api/employees?status=all");
+  const [tab, setTab] = useState<"overview" | "personal" | "employment" | "attendance" | "leave" | "documents" | "account" | "edit">("overview");
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (sessionStorage.getItem("employee-tab") === "edit") {
+        sessionStorage.removeItem("employee-tab");
+        setTab("edit");
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const documents = useApiData<{ items: EmployeeDocument[] }>(tab === "documents" ? `/api/employees/${params.id}/documents` : null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const employee = data?.employee;
 
-  async function save(values: EmployeeInput) {
+  async function save(values: EmployeeInput, files: { file: File; kind: string }[], photo: File | null) {
     await patchJson(`/api/employees/${params.id}`, values);
+    if (photo) {
+      const body = new FormData();
+      body.set("file", photo);
+      await api(`/api/employees/${params.id}/photo`, { method: "POST", body });
+    }
+    for (const file of files) {
+      const body = new FormData();
+      body.set("file", file.file);
+      body.set("kind", file.kind);
+      await api(`/api/employees/${params.id}/documents`, { method: "POST", body });
+    }
     toast.success("Employee updated");
-    setTab("profile");
+    setTab("overview");
     await reload();
   }
 
@@ -67,7 +91,7 @@ export default function EmployeeProfilePage() {
   return (
     <div className="space-y-6">
       <Card className="overflow-hidden">
-        <div className="h-28 bg-gradient-to-r from-[#07111f] via-blue-900 to-indigo-700" />
+        <div className="h-28 bg-[#111827]" />
         <div className="flex flex-col gap-4 px-6 pb-6 sm:flex-row sm:items-end">
           <Avatar name={employee.fullName} src={employee.photoURL} className="-mt-10 h-24 w-24 text-xl ring-4" />
           <div className="flex-1">
@@ -82,33 +106,65 @@ export default function EmployeeProfilePage() {
               Change photo
               <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} />
             </label>
+            <Button variant="secondary" onClick={() => setTab("edit")}>Edit profile</Button>
             <Button variant="secondary" onClick={() => void deactivate()}>{employee.status === "active" ? "Deactivate" : "Reactivate"}</Button>
             {user?.role === "super_admin" ? <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button> : null}
           </div>
         </div>
       </Card>
       <div className="flex gap-2">
-        {(["profile", "attendance", "leave", "edit"] as const).map((item) => (
-          <button key={item} onClick={() => setTab(item)} className={`rounded-full px-4 py-2 text-sm capitalize ${tab === item ? "bg-blue-600 text-white" : "bg-card text-muted ring-1 ring-line"}`}>{item}</button>
+        {(["overview", "personal", "employment", "attendance", "leave", "documents", "account", "edit"] as const).map((item) => (
+          <button key={item} onClick={() => setTab(item)} className={`rounded-full px-4 py-2 text-sm capitalize ${tab === item ? "bg-brand text-white" : "bg-card text-muted ring-1 ring-line"}`}>{item}</button>
         ))}
       </div>
-      {tab === "profile" ? (
+      {tab === "overview" ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ["Joining date", employee.joiningDate],
+            ["Present days", String(data.summary.present)],
+            ["Absent days", String(data.summary.absent)],
+            ["Leave days", String(data.summary.leaveDays)],
+            ["Attendance", `${data.summary.attendancePercentage}%`],
+          ].map(([label, value]) => (
+            <Card key={label} className="p-4"><p className="text-xs uppercase tracking-wide text-muted">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></Card>
+          ))}
+          <Card className="p-5 sm:col-span-2 lg:col-span-4">
+            <h2 className="font-semibold">Employment timeline</h2>
+            <ol className="mt-4 space-y-3 text-sm">
+              <li><span className="font-medium">{employee.joiningDate}</span> <span className="text-muted">Joined {employee.departmentName} as {employee.designationName}.</span></li>
+              {employee.createdAt ? <li><span className="font-medium">{employee.createdAt.slice(0, 10)}</span> <span className="text-muted">Employee record created.</span></li> : null}
+            </ol>
+          </Card>
+        </div>
+      ) : null}
+      {tab === "personal" || tab === "employment" ? (
         <div className="grid gap-4 lg:grid-cols-3">
           <Card className="p-5 lg:col-span-2">
-            <h2 className="font-semibold">Personal and employment</h2>
+            <h2 className="font-semibold">{tab === "personal" ? "Personal information" : "Employment details"}</h2>
             <dl className="mt-4 grid gap-4 sm:grid-cols-2 text-sm">
-              {[
-                ["Email", employee.email],
+              {(tab === "personal" ? [
+                ["Official email", employee.email],
+                ["Personal email", employee.personalEmail || "—"],
                 ["Mobile", employee.mobile],
                 ["Gender", employee.gender],
                 ["Date of birth", employee.dateOfBirth],
-                ["Address", employee.address],
+                ["Blood group", employee.bloodGroup || "—"],
+                ["Current address", employee.address],
+                ["Permanent address", employee.permanentAddress || "—"],
+                ["Emergency", `${employee.emergencyContactName} · ${employee.emergencyContactPhone}`],
+              ] : [
+                ["Department", employee.departmentName],
+                ["Designation", employee.designationName],
                 ["Joining", formatCompanyDate(employee.joiningDate)],
                 ["Type", EMPLOYMENT_LABELS[employee.employmentType]],
+                ["Status", employee.status],
                 ["Shift", `${employee.shiftName ?? "—"} ${data.shift ? `(${data.shift.startTime}–${data.shift.endTime})` : ""}`],
-                ["Emergency", `${employee.emergencyContactName} · ${employee.emergencyContactPhone}`],
-              ].map(([label, value]) => (
-                <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-medium">{value}</dd></div>
+                ["Manager", employee.reportingManagerName || "—"],
+                ["Location", employee.workLocation || "—"],
+                ["Category", employee.employeeCategory || "—"],
+                ["Probation", employee.probationMonths ? `${employee.probationMonths} months` : "—"],
+              ]).map(([label, value]) => (
+                <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-medium capitalize">{value}</dd></div>
               ))}
             </dl>
           </Card>
@@ -165,8 +221,36 @@ export default function EmployeeProfilePage() {
           )}
         </Card>
       ) : null}
+      {tab === "documents" ? (
+        <Card className="p-5">
+          {(documents.data?.items.length ?? 0) === 0 ? <EmptyState title="No documents" body="Upload a resume or certificate from Edit profile." /> : (
+            <div className="divide-y divide-line">
+              {documents.data?.items.map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+                  <div><p className="font-medium capitalize">{item.kind}</p><p className="text-muted">{item.name}</p></div>
+                  <div className="flex gap-3">
+                    <button className="font-medium text-brand" onClick={async () => {
+                      const result = await api<{ url: string }>(`/api/employees/${employee.id}/documents/${item.id}`);
+                      window.open(result.url, "_blank", "noopener");
+                    }}>Open</button>
+                    <button className="text-rose-600" onClick={async () => { await api(`/api/employees/${employee.id}/documents/${item.id}`, { method: "DELETE" }); toast.success("Document removed"); await documents.reload(); }}>Remove</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      ) : null}
+      {tab === "account" ? (
+        <Card className="p-5 text-sm">
+          <p><span className="text-muted">Login email</span> <span className="ml-2 font-medium">{employee.email}</span></p>
+          <p className="mt-2"><span className="text-muted">Username</span> <span className="ml-2 font-medium">{employee.employeeCode}</span></p>
+          <p className="mt-2"><span className="text-muted">Sign-in</span> <span className="ml-2 font-medium">{employee.loginEnabled ? "Enabled" : "Disabled"}</span></p>
+          <p className="mt-3 text-muted">Passwords are issued once from the server and are not stored in the employee record. Use Edit profile to turn login access on or off.</p>
+        </Card>
+      ) : null}
       {tab === "edit" && org.data ? (
-        <Card className="p-6"><EmployeeForm initial={employee} departments={org.data.departments} designations={org.data.designations} shifts={org.data.shifts} submitLabel="Save changes" onSubmit={save} /></Card>
+        <Card className="p-6"><EmployeeForm initial={employee} departments={org.data.departments} designations={org.data.designations} shifts={org.data.shifts} managers={people.data?.items ?? []} submitLabel="Save changes" onSubmit={save} onCancel={() => setTab("overview")} /></Card>
       ) : null}
       <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete this employee?" description="This is permanent and only works when there is no attendance history. Deactivate is the usual choice.">
         <div className="flex justify-end gap-2">

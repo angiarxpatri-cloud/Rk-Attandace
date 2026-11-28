@@ -1,5 +1,5 @@
 import "server-only";
-import type { AttendanceRecord, Department, Designation, Employee, LeaveApplication, LeaveBalance, Shift } from "@/types";
+import type { AttendanceRecord, Department, Designation, Employee, EvidenceStatus, LeaveApplication, LeaveBalance, Shift } from "@/types";
 
 export function iso(value: unknown): string | null {
   if (!value) return null;
@@ -34,6 +34,7 @@ export function mapDepartment(id: string, data: Record<string, unknown>): Depart
     name: str(data.name),
     code: str(data.code),
     description: str(data.description),
+    headEmployeeId: str(data.headEmployeeId),
     active: data.active !== false,
     createdAt: iso(data.createdAt),
     updatedAt: iso(data.updatedAt),
@@ -45,6 +46,7 @@ export function mapDesignation(id: string, data: Record<string, unknown>): Desig
     id,
     name: str(data.name),
     level: str(data.level),
+    departmentId: str(data.departmentId),
     active: data.active !== false,
     createdAt: iso(data.createdAt),
     updatedAt: iso(data.updatedAt),
@@ -73,22 +75,30 @@ export function mapEmployee(id: string, data: Record<string, unknown>): Employee
     employeeCode: str(data.employeeCode),
     fullName: str(data.fullName),
     nameLower: str(data.nameLower),
-    email: str(data.email),
-    mobile: str(data.mobile),
+    email: str(data.email || data.officialEmail),
+    mobile: str(data.mobile || data.phone),
     gender: (str(data.gender, "other") as Employee["gender"]),
     dateOfBirth: str(data.dateOfBirth),
-    address: str(data.address),
+    address: str(data.address || data.currentAddress),
     departmentId: str(data.departmentId),
     designationId: str(data.designationId),
     joiningDate: str(data.joiningDate),
     employmentType: (str(data.employmentType, "full_time") as Employee["employmentType"]),
     shiftId: str(data.shiftId),
-    photoURL: str(data.photoURL),
+    photoURL: str(data.photoURL || data.profilePhoto),
     photoPath: str(data.photoPath),
     emergencyContactName: str(data.emergencyContactName),
     emergencyContactPhone: str(data.emergencyContactPhone),
-    status: (str(data.status, "active") as Employee["status"]),
-    authUid: data.authUid ? str(data.authUid) : null,
+    bloodGroup: str(data.bloodGroup),
+    personalEmail: str(data.personalEmail),
+    permanentAddress: str(data.permanentAddress),
+    reportingManagerId: str(data.reportingManagerId),
+    employeeCategory: str(data.employeeCategory),
+    workLocation: str(data.workLocation),
+    probationMonths: num(data.probationMonths),
+    loginEnabled: data.loginEnabled !== false,
+    status: (str(data.status || data.employmentStatus, "active") as Employee["status"]),
+    authUid: data.authUid ? str(data.authUid) : data.uid ? str(data.uid) : null,
     weeklyOff: nums(data.weeklyOff),
     createdAt: iso(data.createdAt),
     updatedAt: iso(data.updatedAt),
@@ -127,7 +137,9 @@ export function mapLeave(id: string, data: Record<string, unknown>): LeaveApplic
     startDate: str(data.startDate),
     endDate: str(data.endDate),
     days: num(data.days),
+    halfDay: data.halfDay === true,
     reason: str(data.reason),
+    attachmentName: str(data.attachmentName),
     status: str(data.status, "pending") as LeaveApplication["status"],
     reviewerId: str(data.reviewerId),
     reviewerName: str(data.reviewerName),
@@ -138,10 +150,25 @@ export function mapLeave(id: string, data: Record<string, unknown>): LeaveApplic
   };
 }
 
+const EVIDENCE_STATUSES: EvidenceStatus[] = ["none", "unverified", "face_verified", "hr_verified"];
+
+function evidenceStatus(stored: unknown, verification: Record<string, unknown>, hasPhoto: boolean): EvidenceStatus {
+  const value = str(stored);
+  if (EVIDENCE_STATUSES.includes(value as EvidenceStatus)) return value as EvidenceStatus;
+  if (verification.identityMatched === true && verification.livenessPassed === true) return "face_verified";
+  if (hasPhoto) return "unverified";
+  return "none";
+}
+
 export function mapAttendance(id: string, data: Record<string, unknown>): AttendanceRecord {
   const verification = (data.verification && typeof data.verification === "object"
     ? data.verification
     : {}) as Record<string, unknown>;
+  const checkOutVerification = (data.checkOutVerification && typeof data.checkOutVerification === "object"
+    ? data.checkOutVerification
+    : {}) as Record<string, unknown>;
+  const checkInEvidence = Boolean(str(data.checkInPhotoPath) || str(data.checkInPhotoURL));
+  const checkOutEvidence = Boolean(str(data.checkOutPhotoPath) || str(data.checkOutPhotoURL));
   const correction = data.correction && typeof data.correction === "object"
     ? (data.correction as Record<string, unknown>)
     : null;
@@ -158,8 +185,13 @@ export function mapAttendance(id: string, data: Record<string, unknown>): Attend
     checkOutAt: iso(data.checkOutAt),
     checkInPhotoURL: str(data.checkInPhotoURL),
     checkOutPhotoURL: str(data.checkOutPhotoURL),
+    checkInEvidence,
+    checkOutEvidence,
+    checkInVerificationStatus: evidenceStatus(data.checkInVerificationStatus, verification, checkInEvidence),
+    checkOutVerificationStatus: evidenceStatus(data.checkOutVerificationStatus, checkOutVerification, checkOutEvidence),
     status: str(data.status, "present") as AttendanceRecord["status"],
     lateMinutes: num(data.lateMinutes),
+    earlyMinutes: num(data.earlyMinutes),
     workMinutes: data.workMinutes == null ? null : num(data.workMinutes),
     overtimeMinutes: num(data.overtimeMinutes),
     openSession: data.openSession === true,

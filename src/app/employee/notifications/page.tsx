@@ -16,7 +16,7 @@ export default function NotificationsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Updates" title="Notifications" description="Attendance, leave decisions, and company announcements." actions={<Button variant="secondary" onClick={async () => { await patchJson("/api/notifications", { all: true }); await notes.reload(); }}>Mark all read</Button>} />
+      <PageHeader eyebrow="Updates" title="Notifications" description={`${notes.data?.items.filter((item) => !item.read).length ?? 0} unread. Leave decisions, attendance corrections, and company updates appear here.`} actions={<Button variant="secondary" onClick={async () => { await patchJson("/api/notifications", { all: true }); await notes.reload(); }}>Mark all read</Button>} />
       <Card>
         {(notes.data?.items.length ?? 0) === 0 ? <EmptyState title="No notifications" body="Punches, leave decisions, and announcements will land here." /> : (
           <div className="divide-y divide-line">

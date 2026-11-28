@@ -2,9 +2,10 @@ import "server-only";
 import { randomBytes } from "crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase/admin";
-import { companyYear } from "@/lib/time";
+import { companyToday, companyYear } from "@/lib/time";
 import type { AnnouncementInput, DepartmentInput, DesignationInput, EmployeeInput, ProfileInput, ShiftInput } from "@/lib/validators";
 import type { Department, Designation, DirectoryUser, Employee, LeaveBalance, SessionUser, Shift, UserRole } from "@/types";
+import { syncClaims } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
 import { iso, mapAttendance, mapBalance, mapDepartment, mapDesignation, mapEmployee, mapLeave, mapShift } from "@/lib/server/mappers";
@@ -17,8 +18,36 @@ type OrgMaps = {
   shifts: Map<string, Shift>;
 };
 
-function temporaryPassword() {
+export function temporaryPassword() {
   return `Rk${randomBytes(5).toString("hex")}!9`;
+}
+
+function accountFields(input: {
+  uid: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  employeeId?: string | null;
+  departmentId?: string;
+  photoURL?: string;
+  active?: boolean;
+}) {
+  const active = input.active !== false;
+  const photoURL = input.photoURL ?? "";
+  return {
+    uid: input.uid,
+    email: input.email,
+    fullName: input.fullName,
+    displayName: input.fullName,
+    role: input.role,
+    employeeId: input.employeeId ?? null,
+    departmentId: input.departmentId ?? "",
+    profilePhoto: photoURL,
+    photoURL,
+    isActive: active,
+    active,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
 }
 
 async function loadOrg(): Promise<OrgMaps> {
@@ -46,14 +75,27 @@ function enrich(employee: Employee, org: OrgMaps): Employee {
 
 export async function getDirectory() {
   const org = await loadOrg();
+  const people = await adminDb().collection("employees").get();
+  const counts = new Map<string, number>();
+  const names = new Map<string, string>();
+  people.docs.forEach((doc) => {
+    const data = doc.data();
+    names.set(doc.id, String(data.fullName ?? ""));
+    if (data.status === "terminated") return;
+    const departmentId = String(data.departmentId ?? "");
+    counts.set(departmentId, (counts.get(departmentId) ?? 0) + 1);
+  });
   return {
-    departments: [...org.departments.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    departments: [...org.departments.values()]
+      .map((item) => ({ ...item, employeeCount: counts.get(item.id) ?? 0, headName: names.get(item.headEmployeeId) ?? "" }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
     designations: [...org.designations.values()].sort((a, b) => a.name.localeCompare(b.name)),
     shifts: [...org.shifts.values()].sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
 
-async function nextEmployeeCode() {
+async function nextEmployeeCode(prefix: string) {
+  const safe = prefix.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "EMP";
   const ref = adminDb().collection("counters").doc("employee");
   const seq = await adminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -61,7 +103,7 @@ async function nextEmployeeCode() {
     tx.set(ref, { seq: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return next;
   });
-  return `EMP-${String(seq).padStart(4, "0")}`;
+  return `${safe}-${String(seq).padStart(4, "0")}`;
 }
 
 async function assertOrg(input: { departmentId?: string; designationId?: string; shiftId?: string }) {
@@ -89,9 +131,25 @@ export async function listEmployees(url: URL) {
   const q = (url.searchParams.get("q") || "").trim().toLowerCase();
   const snap = await adminDb().collection("employees").orderBy("nameLower").limit(1000).get();
   const org = await loadOrg();
-  let items = snap.docs.map((doc) => enrich(mapEmployee(doc.id, doc.data()), org));
+  const settings = await getSettings();
+  const month = companyToday(settings.timezone).slice(0, 7);
+  const designationId = url.searchParams.get("designationId") || "";
+  const from = url.searchParams.get("from") || "";
+  const to = url.searchParams.get("to") || "";
+  const all = snap.docs.map((doc) => enrich(mapEmployee(doc.id, doc.data()), org));
+  const stats = {
+    total: all.length,
+    active: all.filter((item) => item.status === "active").length,
+    inactive: all.filter((item) => item.status !== "active").length,
+    joinedThisMonth: all.filter((item) => item.joiningDate.startsWith(month)).length,
+    departments: new Set(all.filter((item) => item.status !== "terminated").map((item) => item.departmentId)).size,
+  };
+  let items = all;
   if (status !== "all") items = items.filter((item) => item.status === status);
   if (departmentId) items = items.filter((item) => item.departmentId === departmentId);
+  if (designationId) items = items.filter((item) => item.designationId === designationId);
+  if (from) items = items.filter((item) => item.joiningDate >= from);
+  if (to) items = items.filter((item) => item.joiningDate <= to);
   if (q) {
     items = items.filter((item) =>
       item.nameLower.includes(q) ||
@@ -100,10 +158,11 @@ export async function listEmployees(url: URL) {
       item.mobile.includes(q),
     );
   }
-  return { items };
+  return { items, stats };
 }
 
 export async function getEmployeeBundle(actor: SessionUser, id: string) {
+  if (actor.role === "kiosk") throw new ApiError(403, "Kiosk accounts cannot open employee records.");
   if (actor.role === "employee" && actor.employeeId !== id) {
     throw new ApiError(403, "You can only open your own profile.");
   }
@@ -117,14 +176,27 @@ export async function getEmployeeBundle(actor: SessionUser, id: string) {
     adminDb().collection("leaveApplications").where("employeeId", "==", id).get(),
     adminDb().collection("leaveBalances").doc(id).get(),
   ]);
-  const attendance = attendanceSnap.docs
+  const attendanceAll = attendanceSnap.docs
     .map((doc) => ({ ...mapAttendance(doc.id, doc.data()), departmentName: employee.departmentName }))
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 90);
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const attendance = attendanceAll.slice(0, 90);
   const leaves = leaveSnap.docs
     .map((doc) => mapLeave(doc.id, doc.data()))
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const present = attendanceAll.filter((record) => record.status === "present" || record.status === "late" || record.status === "half_day").length;
+  const absent = attendanceAll.filter((record) => record.status === "absent").length;
+  const leaveDays = leaves.filter((leave) => leave.status === "approved").reduce((sum, leave) => sum + leave.days, 0);
+  if (employee.reportingManagerId) {
+    const manager = await adminDb().collection("employees").doc(employee.reportingManagerId).get();
+    employee.reportingManagerName = String(manager.data()?.fullName ?? "");
+  }
   return {
+    summary: {
+      present,
+      absent,
+      leaveDays,
+      attendancePercentage: present + absent === 0 ? 0 : Math.round((present / (present + absent)) * 1000) / 10,
+    },
     employee,
     shift: org.shifts.get(employee.shiftId) ?? null,
     balances: mapBalance(id, balanceSnap.data(), companyYear(settings.timezone)),
@@ -138,12 +210,14 @@ export async function createEmployee(actor: SessionUser, input: EmployeeInput) {
   const org = await assertOrg(input);
   const shift = org.shifts.get(input.shiftId);
   const settings = await getSettings();
-  const employeeCode = await nextEmployeeCode();
+  const employeeCode = await nextEmployeeCode(settings.employeeIdPrefix);
   const password = temporaryPassword();
+  const loginEnabled = input.loginEnabled !== false && (input.status ?? "active") === "active";
   const authUser = await adminAuth().createUser({
     email: input.email,
     password,
     displayName: input.fullName,
+    disabled: !loginEnabled,
   });
   const ref = adminDb().collection("employees").doc();
   try {
@@ -154,22 +228,32 @@ export async function createEmployee(actor: SessionUser, input: EmployeeInput) {
       nameLower: input.fullName.toLowerCase(),
       photoURL: "",
       photoPath: "",
+      profilePhoto: "",
+      employeeId: employeeCode,
+      officialEmail: input.email,
+      phone: input.mobile,
+      currentAddress: input.address,
+      employmentStatus: input.status ?? "active",
+      uid: authUser.uid,
       status: input.status ?? "active",
       authUid: authUser.uid,
+      loginEnabled,
       weeklyOff: input.weeklyOff.length ? input.weeklyOff : shift?.weeklyOff ?? [0],
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       createdBy: actor.uid,
     });
     batch.set(adminDb().collection("users").doc(authUser.uid), {
-      email: input.email,
-      displayName: input.fullName,
-      role: "employee",
-      employeeId: ref.id,
-      active: true,
-      photoURL: "",
+      ...accountFields({
+        uid: authUser.uid,
+        email: input.email,
+        fullName: input.fullName,
+        role: "employee",
+        employeeId: ref.id,
+        departmentId: input.departmentId,
+        active: loginEnabled,
+      }),
       createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
     });
     batch.set(adminDb().collection("leaveBalances").doc(ref.id), balanceFor(settings.leavePolicy, companyYear(settings.timezone)));
     await batch.commit();
@@ -177,7 +261,9 @@ export async function createEmployee(actor: SessionUser, input: EmployeeInput) {
     await adminAuth().deleteUser(authUser.uid).catch(() => undefined);
     throw error;
   }
+  await syncClaims(authUser.uid, "employee", ref.id);
   await audit(actor, { action: "employee.create", entity: "employees", entityId: ref.id, summary: `Added ${input.fullName} (${employeeCode}).` });
+  await audit(actor, { action: "user.create", entity: "users", entityId: authUser.uid, summary: `Created the employee login for ${input.fullName}.` });
   const snap = await ref.get();
   return { employee: enrich(mapEmployee(ref.id, snap.data() ?? {}), org), temporaryPassword: password };
 }
@@ -197,26 +283,41 @@ export async function updateEmployee(actor: SessionUser, id: string, input: Part
   const nextName = input.fullName ?? current.fullName;
   const nextEmail = input.email ?? current.email;
   const nextStatus = input.status ?? current.status;
+  const loginEnabled = nextStatus === "active" && (input.loginEnabled ?? current.loginEnabled);
+  if (input.reportingManagerId && input.reportingManagerId === id) throw new ApiError(400, "An employee cannot report to themselves.");
   await ref.set({
     ...input,
     nameLower: nextName.toLowerCase(),
+    ...(input.email ? { officialEmail: input.email } : {}),
+    ...(input.mobile ? { phone: input.mobile } : {}),
+    ...(input.address ? { currentAddress: input.address } : {}),
+    ...(input.status ? { employmentStatus: input.status } : {}),
+    loginEnabled,
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
   if (current.authUid) {
+    const active = loginEnabled;
     await adminAuth().updateUser(current.authUid, {
       email: nextEmail,
       displayName: nextName,
-      disabled: nextStatus !== "active",
+      disabled: !active,
     });
+    if (!active) await adminAuth().revokeRefreshTokens(current.authUid);
     await adminDb().collection("users").doc(current.authUid).set({
       email: nextEmail,
+      fullName: nextName,
       displayName: nextName,
-      active: nextStatus === "active",
+      departmentId: input.departmentId ?? current.departmentId,
+      isActive: active,
+      active,
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   }
   await audit(actor, { action: "employee.update", entity: "employees", entityId: id, summary: `Updated ${nextName}.` });
   if (input.status && input.status !== current.status && current.authUid) {
+    if (input.status !== "active") {
+      await audit(actor, { action: "user.deactivate", entity: "users", entityId: current.authUid, summary: `Deactivated the login for ${nextName}.` });
+    }
     await notifyUser(current.authUid, {
       title: "Employment status updated",
       body: `Your employment status is now ${input.status.replace("_", " ")}.`,
@@ -233,9 +334,13 @@ export async function setEmployeePhoto(actor: SessionUser, id: string, photoURL:
   if (!snap.exists) throw new ApiError(404, "Employee was not found.");
   const current = mapEmployee(id, snap.data() ?? {});
   if (actor.role === "employee" && actor.employeeId !== id) throw new ApiError(403, "You can only update your own photo.");
-  await ref.set({ photoURL, photoPath, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  await ref.set({ photoURL, profilePhoto: photoURL, photoPath, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   if (current.authUid) {
-    await adminDb().collection("users").doc(current.authUid).set({ photoURL, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    await adminDb().collection("users").doc(current.authUid).set({
+      photoURL,
+      profilePhoto: photoURL,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
   }
   await audit(actor, { action: "employee.photo", entity: "employees", entityId: id, summary: `Updated the photo for ${current.fullName}.` });
   return { photoURL };
@@ -359,15 +464,18 @@ export async function listUsers(): Promise<DirectoryUser[]> {
   return snap.docs
     .map((doc) => {
       const data = doc.data();
+      const active = data.active !== false && data.isActive !== false;
       return {
         uid: doc.id,
         email: String(data.email ?? ""),
-        displayName: String(data.displayName ?? ""),
+        displayName: String(data.fullName || data.displayName || ""),
         role: data.role as UserRole,
         employeeId: data.employeeId ? String(data.employeeId) : null,
-        active: data.active !== false,
-        photoURL: String(data.photoURL ?? ""),
+        departmentId: data.departmentId ? String(data.departmentId) : "",
+        active,
+        photoURL: String(data.profilePhoto || data.photoURL || ""),
         createdAt: iso(data.createdAt),
+        lastLoginAt: iso(data.lastLoginAt),
       };
     })
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
@@ -379,6 +487,7 @@ export async function updateUser(actor: SessionUser, uid: string, input: {
   displayName?: string;
   employeeId?: string | null;
 }) {
+  if (actor.role !== "super_admin") throw new ApiError(403, "Only a super administrator can change accounts.");
   if (actor.uid === uid && input.role && input.role !== actor.role) {
     throw new ApiError(403, "You cannot change your own role.");
   }
@@ -386,26 +495,42 @@ export async function updateUser(actor: SessionUser, uid: string, input: {
   const ref = adminDb().collection("users").doc(uid);
   const snap = await ref.get();
   if (!snap.exists) throw new ApiError(404, "User was not found.");
-  const currentRole = snap.data()?.role as UserRole;
+  const current = snap.data() ?? {};
+  const currentRole = current.role as UserRole;
+  let departmentId = current.departmentId ? String(current.departmentId) : "";
   if (input.role === "employee") {
     if (!input.employeeId) throw new ApiError(400, "Link an employee profile before assigning the employee role.");
     const employee = await adminDb().collection("employees").doc(input.employeeId).get();
     if (!employee.exists) throw new ApiError(400, "That employee profile does not exist.");
+    departmentId = String(employee.data()?.departmentId ?? "");
   }
   if (currentRole === "super_admin" && (input.role && input.role !== "super_admin" || input.active === false)) {
     const admins = await adminDb().collection("users").where("role", "==", "super_admin").get();
-    const activeAdmins = admins.docs.filter((doc) => doc.id !== uid && doc.data().active !== false);
+    const activeAdmins = admins.docs.filter((doc) => doc.id !== uid && doc.data().active !== false && doc.data().isActive !== false);
     if (activeAdmins.length === 0) throw new ApiError(409, "Keep at least one active super administrator.");
   }
+  const nextRole = input.role ?? currentRole;
+  const nextName = input.displayName || String(current.fullName || current.displayName || "");
   await ref.set({
     ...(input.role ? { role: input.role } : {}),
-    ...(input.active != null ? { active: input.active } : {}),
-    ...(input.displayName ? { displayName: input.displayName } : {}),
-    ...(input.employeeId !== undefined ? { employeeId: input.employeeId } : {}),
+    ...(input.active != null ? { active: input.active, isActive: input.active } : {}),
+    ...(input.displayName ? { displayName: input.displayName, fullName: input.displayName } : {}),
+    ...(input.employeeId !== undefined ? { employeeId: input.employeeId, departmentId } : {}),
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
-  if (input.active != null) await adminAuth().updateUser(uid, { disabled: !input.active });
-  await audit(actor, { action: "user.update", entity: "users", entityId: uid, summary: `Updated account ${snap.data()?.email ?? uid}.` });
+  if (input.active != null) {
+    await adminAuth().updateUser(uid, { disabled: !input.active });
+    if (!input.active) await adminAuth().revokeRefreshTokens(uid);
+  }
+  await syncClaims(uid, nextRole, input.employeeId !== undefined ? input.employeeId : (current.employeeId ? String(current.employeeId) : null));
+  if (input.role && input.role !== currentRole) {
+    await audit(actor, { action: "user.role", entity: "users", entityId: uid, summary: `Changed ${current.email ?? uid} from ${currentRole} to ${input.role}.` });
+  }
+  if (input.active === false) {
+    await audit(actor, { action: "user.deactivate", entity: "users", entityId: uid, summary: `Deactivated ${current.email ?? nextName}.` });
+  } else if (input.active === true && current.active === false) {
+    await audit(actor, { action: "user.reactivate", entity: "users", entityId: uid, summary: `Reactivated ${current.email ?? nextName}.` });
+  }
 }
 
 export async function resetPassword(actor: SessionUser, uid: string, password: string) {
@@ -417,7 +542,37 @@ export async function resetPassword(actor: SessionUser, uid: string, password: s
     }
   }
   await adminAuth().updateUser(uid, { password });
+  await adminAuth().revokeRefreshTokens(uid);
   await audit(actor, { action: "user.password", entity: "users", entityId: uid, summary: "Reset an account password." });
+}
+
+export async function createStaffAccount(actor: SessionUser, input: { fullName: string; email: string; role: "hr_admin" | "kiosk" }) {
+  if (actor.role !== "super_admin") throw new ApiError(403, "Only a super administrator can create staff accounts.");
+  const password = temporaryPassword();
+  const authUser = await adminAuth().createUser({
+    email: input.email,
+    password,
+    displayName: input.fullName,
+  });
+  try {
+    await adminDb().collection("users").doc(authUser.uid).set({
+      ...accountFields({
+        uid: authUser.uid,
+        email: input.email,
+        fullName: input.fullName,
+        role: input.role,
+        employeeId: null,
+        active: true,
+      }),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    await syncClaims(authUser.uid, input.role, null);
+  } catch (error) {
+    await adminAuth().deleteUser(authUser.uid).catch(() => undefined);
+    throw error;
+  }
+  await audit(actor, { action: "user.create", entity: "users", entityId: authUser.uid, summary: `Created a ${input.role} account for ${input.fullName}.` });
+  return { uid: authUser.uid, temporaryPassword: password };
 }
 
 export async function listAnnouncements(activeOnly: boolean) {

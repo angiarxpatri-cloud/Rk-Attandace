@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
 export function useApiData<T>(path: string | null) {
@@ -8,7 +8,7 @@ export function useApiData<T>(path: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
 
-  async function reload() {
+  const reload = useCallback(async () => {
     if (!path) return;
     setLoading(true);
     try {
@@ -19,12 +19,15 @@ export function useApiData<T>(path: string | null) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [path]);
 
   useEffect(() => {
-    void reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+    if (!path) return;
+    const timer = window.setTimeout(() => {
+      void reload();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [path, reload]);
 
   return { data, error, loading, reload, setData };
 }

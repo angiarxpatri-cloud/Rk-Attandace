@@ -1,8 +1,45 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{allPaths=**} {
-      allow read: if request.auth != null;
+    function signedIn() {
+      return request.auth != null;
+    }
+    function userData() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function accountActive() {
+      return userData().isActive != false && userData().active != false;
+    }
+    function isHR() {
+      return signedIn() && accountActive() && (userData().role == "hr_admin" || userData().role == "super_admin");
+    }
+    function ownsEmployee(employeeId) {
+      return signedIn()
+        && accountActive()
+        && userData().role == "employee"
+        && firestore.get(/databases/(default)/documents/employees/$(employeeId)).data.authUid == request.auth.uid;
+    }
+
+    match /company/{file} {
+      allow read: if signedIn() && accountActive();
+      allow write: if false;
+    }
+    match /employee-photos/{employeeId}/{file} {
+      allow read: if isHR() || ownsEmployee(employeeId);
+      allow write: if false;
+    }
+    match /employee-documents/{employeeId}/{file} {
+      allow read, write: if false;
+    }
+    match /employees/{employeeId}/{file} {
+      allow read: if isHR() || ownsEmployee(employeeId);
+      allow write: if false;
+    }
+    match /attendance-evidence/{employeeId}/{date}/{kind}/{file} {
+      allow read, write: if false;
+    }
+    match /attendance/{employeeId}/{date}/{file} {
+      allow read: if isHR() || ownsEmployee(employeeId);
       allow write: if false;
     }
   }

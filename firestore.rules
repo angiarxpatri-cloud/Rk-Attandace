@@ -7,15 +7,18 @@ service cloud.firestore {
     function userDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
+    function isSuper() {
+      return signedIn() && userDoc().role == "super_admin" && userDoc().isActive != false && userDoc().active != false;
+    }
     function isHR() {
-      return signedIn() && (userDoc().role == "hr_admin" || userDoc().role == "super_admin");
+      return signedIn() && (userDoc().role == "hr_admin" || userDoc().role == "super_admin") && userDoc().isActive != false && userDoc().active != false;
     }
     function isEmployee() {
-      return signedIn() && userDoc().role == "employee";
+      return signedIn() && userDoc().role == "employee" && userDoc().isActive != false && userDoc().active != false;
     }
 
     match /users/{userId} {
-      allow read: if signedIn() && (request.auth.uid == userId || isHR());
+      allow read: if signedIn() && (request.auth.uid == userId || isSuper());
       allow write: if false;
     }
     match /employees/{employeeId} {
@@ -35,19 +38,19 @@ service cloud.firestore {
       allow write: if false;
     }
     match /departments/{id} {
-      allow read: if signedIn();
+      allow read: if isHR() || isEmployee();
       allow write: if false;
     }
     match /designations/{id} {
-      allow read: if signedIn();
+      allow read: if isHR() || isEmployee();
       allow write: if false;
     }
     match /shifts/{id} {
-      allow read: if signedIn();
+      allow read: if isHR() || isEmployee();
       allow write: if false;
     }
     match /announcements/{id} {
-      allow read: if signedIn();
+      allow read: if isHR() || isEmployee();
       allow write: if false;
     }
     match /notifications/{id} {
@@ -55,14 +58,25 @@ service cloud.firestore {
       allow write: if false;
     }
     match /companySettings/{id} {
-      allow read: if signedIn();
+      allow read: if isHR() || isEmployee();
       allow write: if false;
     }
-    match /auditLogs/{id} {
+    match /holidays/{id} {
+      allow read: if isHR() || isEmployee();
+      allow write: if false;
+    }
+    match /attendanceCorrections/{id} {
       allow read: if isHR();
       allow write: if false;
     }
+    match /auditLogs/{id} {
+      allow read: if isSuper();
+      allow write: if false;
+    }
     match /kioskDevices/{id} {
+      allow read, write: if false;
+    }
+    match /employeeDocuments/{id} {
       allow read, write: if false;
     }
     match /counters/{id} {

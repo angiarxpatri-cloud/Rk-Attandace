@@ -1,7 +1,9 @@
-"use client";
-
 import { AppShell } from "@/components/shell";
+import { guardRole } from "@/lib/server/guard";
 
-export default function EmployeeLayout({ children }: { children: React.ReactNode }) {
+export const instant = false;
+
+export default async function EmployeeLayout({ children }: { children: React.ReactNode }) {
+  await guardRole(["employee"]);
   return <AppShell roleGroup="employee">{children}</AppShell>;
 }

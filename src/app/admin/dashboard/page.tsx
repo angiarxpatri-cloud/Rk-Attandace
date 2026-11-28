@@ -1,11 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { firebaseDb, isFirebaseConfigured } from "@/lib/firebase/client";
 import { Cake, CalendarCheck, Clock3, Percent, UserPlus, Users } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useApiData } from "@/components/use-api";
-import { Avatar, Card, EmptyState, PageHeader, Skeleton, StatusBadge } from "@/components/ui";
+import { StatCard } from "@/components/stat-card";
+import { DataTable } from "@/components/data-table";
+import { Avatar, Button, Card, EmptyState, Input, PageHeader, StatusBadge } from "@/components/ui";
 import { ATTENDANCE_LABELS } from "@/lib/labels";
 import { formatCompanyTime } from "@/lib/time";
 import type { AttendanceRecord, Employee } from "@/types";
@@ -23,13 +27,23 @@ type Summary = {
   celebrations: { name: string; photoURL: string; kind: string; date: string }[];
 };
 
-const COLORS = ["#2563eb", "#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#f43f5e"];
+const COLORS = ["#4f46e5", "#2563eb", "#10b981", "#f59e0b", "#8b5cf6", "#f43f5e"];
 
 export default function DashboardPage() {
   const [date, setDate] = useState("");
-  const { data, error, loading } = useApiData<Summary>(`/api/dashboard/summary${date ? `?date=${date}` : ""}`);
+  const { data, error, loading, reload } = useApiData<Summary>(`/api/dashboard/summary${date ? `?date=${date}` : ""}`);
+  useEffect(() => {
+    const today = data?.date;
+    if (!today || !isFirebaseConfigured() || (date && date !== today)) return;
+    let first = true;
+    const live = onSnapshot(query(collection(firebaseDb(), "attendance"), where("date", "==", today)), () => {
+      if (first) { first = false; return; }
+      void reload();
+    }, () => undefined);
+    return () => live();
+  }, [data?.date, date, reload]);
   const stats = [
-    ["Total employees", data?.stats.totalEmployees, Users, "bg-blue-50 text-blue-700"],
+    ["Total employees", data?.stats.totalEmployees, Users, "bg-brand-soft text-brand-ink"],
     ["Present today", data?.stats.presentToday, CalendarCheck, "bg-emerald-50 text-emerald-700"],
     ["Absent today", data?.stats.absentToday, Clock3, "bg-rose-50 text-rose-700"],
     ["On leave", data?.stats.onLeave, Cake, "bg-violet-50 text-violet-700"],
@@ -40,45 +54,41 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Overview" title="Today on the floor" description="Live headcount, attendance, and the people who just came through the gate." actions={
-        <>
-          <input type="date" value={date || data?.date || ""} onChange={(event) => setDate(event.target.value)} className="h-11 rounded-xl border border-line bg-card px-3 text-sm" />
-          <Link href="/admin/employees/new" className="inline-flex h-11 items-center rounded-xl bg-blue-600 px-4 text-sm font-medium text-white">Add employee</Link>
-          <Link href="/admin/leaves" className="inline-flex h-11 items-center rounded-xl border border-line bg-card px-4 text-sm">Review leave</Link>
-        </>
+        <Input type="date" value={date || data?.date || ""} onChange={(event) => setDate(event.target.value)} className="w-44" />
       } />
       {error ? <Card><EmptyState title="Dashboard unavailable" body={error} /></Card> : null}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+      <div className="flex flex-wrap gap-2">
+        <Link href="/admin/employees/new"><Button>Add employee</Button></Link>
+        <Link href="/admin/attendance"><Button variant="secondary">Attendance</Button></Link>
+        <Link href="/admin/leaves"><Button variant="secondary">Review leave</Button></Link>
+        <Link href="/admin/announcements"><Button variant="secondary">Announcement</Button></Link>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {stats.map(([label, value, Icon, tone]) => (
-          <Card key={label} className="p-4">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted">{label}</p>
-              <span className={`grid h-9 w-9 place-items-center rounded-xl ${tone}`}><Icon className="h-4 w-4" /></span>
-            </div>
-            {loading ? <Skeleton className="mt-4 h-8 w-16" /> : <p className="mt-4 text-3xl font-semibold tracking-tight">{value ?? "—"}</p>}
-          </Card>
+          <StatCard key={label} label={label} value={value} icon={Icon} tone={tone} loading={loading} />
         ))}
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <Card className="p-5 xl:col-span-2">
           <h2 className="font-semibold">Weekly attendance</h2>
-          <div className="mt-4 h-72">
+          <div className="mt-4 h-72 min-h-72 w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data?.weekly ?? []}>
+              <LineChart data={data?.weekly ?? []}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 12 }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                 <Tooltip />
-                <Bar dataKey="present" stackId="a" fill="#2563eb" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="late" stackId="a" fill="#f59e0b" />
-                <Bar dataKey="absent" stackId="a" fill="#fb7185" radius={[6, 6, 0, 0]} />
-              </BarChart>
+                <Line type="monotone" dataKey="present" stroke="#4f46e5" strokeWidth={2.4} dot={false} />
+                <Line type="monotone" dataKey="late" stroke="#f59e0b" strokeWidth={2.4} dot={false} />
+                <Line type="monotone" dataKey="absent" stroke="#f43f5e" strokeWidth={2.4} dot={false} />
+              </LineChart>
             </ResponsiveContainer>
           </div>
         </Card>
         <Card className="p-5">
           <h2 className="font-semibold">Departments</h2>
-          <div className="mt-2 h-72">
-            {(data?.departments.length ?? 0) === 0 ? <EmptyState title="No departments yet" body="They appear after workspace setup." /> : (
+          <div className="mt-2 h-72 min-h-72 w-full min-w-0">
+            {(data?.departments.length ?? 0) === 0 ? <EmptyState title="No people on the floor" body="The department mix appears after the first employee is added." /> : (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie data={data?.departments} dataKey="count" nameKey="name" innerRadius={58} outerRadius={88} paddingAngle={3}>
@@ -93,37 +103,42 @@ export default function DashboardPage() {
       </div>
       <Card className="p-5">
         <h2 className="font-semibold">Monthly trend</h2>
-        <div className="mt-4 h-64">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data?.monthly ?? []}>
+        <div className="mt-4 h-64 min-h-64 w-full min-w-0">
+            <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={data?.monthly ?? []}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" vertical={false} />
               <XAxis dataKey="month" tick={{ fontSize: 12 }} />
               <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
               <Tooltip />
-              <Line type="monotone" dataKey="present" stroke="#2563eb" strokeWidth={2.4} dot={false} />
-              <Line type="monotone" dataKey="late" stroke="#f59e0b" strokeWidth={2.4} dot={false} />
-              <Line type="monotone" dataKey="absent" stroke="#fb7185" strokeWidth={2.4} dot={false} />
-            </LineChart>
+              <Bar dataKey="present" fill="#4f46e5" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="late" fill="#f59e0b" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="absent" fill="#f43f5e" radius={[6, 6, 0, 0]} />
+            </BarChart>
           </ResponsiveContainer>
         </div>
       </Card>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-5">
-          <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">Recent punches</h2><Link href="/admin/attendance" className="text-sm text-blue-600">View all</Link></div>
-          <div className="space-y-3">
-            {(data?.recentAttendance.length ?? 0) === 0 ? <p className="text-sm text-muted">No punches yet.</p> : data?.recentAttendance.map((record) => (
-              <div key={record.id} className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium">{record.employeeName}</p>
-                  <p className="text-xs text-muted">{formatCompanyTime(record.checkInAt, data.timezone)} · {record.employeeCode}</p>
-                </div>
-                <StatusBadge value={record.status} label={ATTENDANCE_LABELS[record.status]} />
-              </div>
-            ))}
-          </div>
+          <div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">Recent attendance</h2><Link href="/admin/attendance" className="text-sm text-brand">View all</Link></div>
+          {(data?.recentAttendance.length ?? 0) === 0 ? <p className="text-sm text-muted">No punches yet.</p> : (
+            <DataTable>
+              <table className="w-full min-w-[420px] text-left text-sm">
+                <thead><tr><th>Employee</th><th>In</th><th>Status</th></tr></thead>
+                <tbody>
+                  {data?.recentAttendance.map((record) => (
+                    <tr key={record.id}>
+                      <td><p className="font-medium">{record.employeeName}</p><p className="text-xs text-muted">{record.employeeCode}</p></td>
+                      <td>{formatCompanyTime(record.checkInAt, data.timezone)}</td>
+                      <td><StatusBadge value={record.status} label={ATTENDANCE_LABELS[record.status]} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </DataTable>
+          )}
         </Card>
         <Card className="p-5">
-          <div className="mb-3 flex items-center gap-2"><UserPlus className="h-4 w-4 text-blue-600" /><h2 className="font-semibold">New colleagues</h2></div>
+          <div className="mb-3 flex items-center gap-2"><UserPlus className="h-4 w-4 text-brand" /><h2 className="font-semibold">New colleagues</h2></div>
           <div className="space-y-3">
             {(data?.recentEmployees.length ?? 0) === 0 ? <p className="text-sm text-muted">Add the first employee to start the directory.</p> : data?.recentEmployees.map((person) => (
               <Link key={person.id} href={`/admin/employees/${person.id}`} className="flex items-center gap-3">

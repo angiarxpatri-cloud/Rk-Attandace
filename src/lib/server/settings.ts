@@ -6,6 +6,7 @@ import { DEFAULT_DEPARTMENTS, DEFAULT_DESIGNATIONS, DEFAULT_SHIFTS, defaultSetti
 import { isValidTimeZone } from "@/lib/time";
 import type { SettingsInput } from "@/lib/validators";
 import type { CompanySettings, KioskDevice, SessionUser } from "@/types";
+import { syncClaims } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
 import { iso } from "@/lib/server/mappers";
@@ -40,6 +41,7 @@ export async function getSettings(): Promise<CompanySettings> {
     graceMinutes: Number(data.graceMinutes ?? defaults.graceMinutes),
     halfDayMinMinutes: Number(data.halfDayMinMinutes ?? defaults.halfDayMinMinutes),
     fullDayMinMinutes: Number(data.fullDayMinMinutes ?? defaults.fullDayMinMinutes),
+    employeeIdPrefix: String(data.employeeIdPrefix ?? defaults.employeeIdPrefix).toUpperCase(),
     leavePolicy: {
       casual: Number(policy.casual ?? defaults.leavePolicy.casual),
       sick: Number(policy.sick ?? defaults.leavePolicy.sick),
@@ -50,6 +52,8 @@ export async function getSettings(): Promise<CompanySettings> {
       allowKiosk: device.allowKiosk !== false,
       requireSelfie: device.requireSelfie !== false,
       requireFacePresence: device.requireFacePresence === true,
+      manualVerificationFallback: device.manualVerificationFallback !== false,
+      evidenceRetentionDays: Number(device.evidenceRetentionDays ?? defaults.attendanceDevice.evidenceRetentionDays),
     },
     updatedAt: iso(data.updatedAt),
   };
@@ -60,6 +64,7 @@ export function settingsPayload(settings: CompanySettings) {
 }
 
 export async function updateSettings(actor: SessionUser, input: SettingsInput) {
+  if (actor.role !== "super_admin") throw new ApiError(403, "Only a super administrator can change company settings.");
   if (!isValidTimeZone(input.timezone)) throw new ApiError(400, "That timezone is not recognized.");
   const current = await getSettings();
   await adminDb().collection("companySettings").doc(DOC).set({
@@ -74,6 +79,7 @@ export async function updateSettings(actor: SessionUser, input: SettingsInput) {
 }
 
 export async function saveLogo(actor: SessionUser, logoURL: string, logoPath: string) {
+  if (actor.role !== "super_admin") throw new ApiError(403, "Only a super administrator can change the company logo.");
   await adminDb().collection("companySettings").doc(DOC).set({
     logoURL,
     logoPath,
@@ -120,12 +126,18 @@ export async function bootstrapWorkspace(input: {
   const db = adminDb();
   const batch = db.batch();
   batch.set(db.collection("users").doc(created.uid), {
+    uid: created.uid,
     email: input.email,
+    fullName: input.fullName,
     displayName: input.fullName,
     role: "super_admin",
     employeeId: null,
-    active: true,
+    departmentId: "",
+    profilePhoto: "",
     photoURL: "",
+    isActive: true,
+    active: true,
+    lastLoginAt: null,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
@@ -166,6 +178,7 @@ export async function bootstrapWorkspace(input: {
     createdAt: FieldValue.serverTimestamp(),
   });
   await batch.commit();
+  await syncClaims(created.uid, "super_admin", null);
   return { uid: created.uid };
 }
 
@@ -180,6 +193,17 @@ export async function listDevices(): Promise<KioskDevice[]> {
         location: String(data.location ?? ""),
         active: data.active !== false,
         lastSeenAt: iso(data.lastSeenAt),
+        lastEvent: String(data.lastEvent ?? ""),
+        activity: Array.isArray(data.activity)
+          ? data.activity.slice(0, 20).flatMap((item) => {
+              if (!item || typeof item !== "object") return [];
+              const row = item as Record<string, unknown>;
+              const at = String(row.at ?? "");
+              const employeeCode = String(row.employeeCode ?? "");
+              const action = String(row.action ?? "");
+              return at && employeeCode ? [{ at, employeeCode, action }] : [];
+            })
+          : [],
         createdAt: iso(data.createdAt),
       };
     })

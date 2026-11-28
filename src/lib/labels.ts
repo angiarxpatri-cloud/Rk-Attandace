@@ -44,10 +44,21 @@ export const ATTENDANCE_LABELS: Record<AttendanceStatus, string> = {
   absent: "Absent",
   on_leave: "On leave",
   weekly_off: "Weekly off",
+  holiday: "Holiday",
+  incomplete: "Incomplete",
 };
 
 export function homeForRole(role: UserRole) {
   if (role === "employee") return "/employee/dashboard";
   if (role === "kiosk") return "/kiosk";
   return "/admin/dashboard";
+}
+
+export function destinationForRole(role: UserRole, next: string | null) {
+  if (!next || !next.startsWith("/") || next.startsWith("//")) return homeForRole(role);
+  if (role === "employee") return next.startsWith("/employee") ? next : homeForRole(role);
+  if (role === "kiosk") return next.startsWith("/kiosk") ? next : homeForRole(role);
+  if (role === "hr_admin" && (next.startsWith("/admin/settings") || next.startsWith("/admin/users"))) return "/admin/dashboard";
+  if (next.startsWith("/admin")) return next;
+  return homeForRole(role);
 }

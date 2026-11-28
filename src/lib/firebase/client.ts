@@ -1,5 +1,7 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
+import { getStorage } from "firebase/storage";
 
 export function firebasePublicConfig() {
   const config = {
@@ -27,4 +29,12 @@ function app(): FirebaseApp {
 
 export function firebaseAuth() {
   return getAuth(app());
+}
+
+export function firebaseDb() {
+  return getFirestore(app());
+}
+
+export function firebaseStorage() {
+  return getStorage(app());
 }
