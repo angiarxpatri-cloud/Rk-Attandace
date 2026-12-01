@@ -38,6 +38,12 @@ service firebase.storage {
     match /attendance-evidence/{employeeId}/{date}/{kind}/{file} {
       allow read, write: if false;
     }
+    match /payslips/{employeeId}/{file} {
+      allow read, write: if false;
+    }
+    match /announcements/{id}/{file} {
+      allow read, write: if false;
+    }
     match /attendance/{employeeId}/{date}/{file} {
       allow read: if isHR() || ownsEmployee(employeeId);
       allow write: if false;

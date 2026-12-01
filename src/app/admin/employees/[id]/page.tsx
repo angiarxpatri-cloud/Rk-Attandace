@@ -4,12 +4,14 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EmployeeForm } from "@/components/employee-form";
+import { SalaryPanel } from "@/components/salary-panel";
 import { useAuth } from "@/components/auth-provider";
 import { useApiData } from "@/components/use-api";
-import { Avatar, Button, Card, Dialog, EmptyState, StatusBadge } from "@/components/ui";
+import { Avatar, Button, Card, Dialog, EmptyState, Field, Select, StatusBadge } from "@/components/ui";
 import { api, patchJson } from "@/lib/api";
+import { DOCUMENT_KINDS, documentFileProblem, documentKindLabel, documentSize } from "@/lib/document-file";
 import type { EmployeeDocument } from "@/types";
-import { ATTENDANCE_LABELS, EMPLOYMENT_LABELS, LEAVE_LABELS } from "@/lib/labels";
+import { ATTENDANCE_LABELS, EMPLOYMENT_LABELS, LEAVE_LABELS, leaveLabel } from "@/lib/labels";
 import { formatCompanyDate, formatCompanyTime } from "@/lib/time";
 import { formatMinutes } from "@/lib/utils";
 import type { AttendanceRecord, Department, Designation, Employee, LeaveApplication, LeaveBalance, Shift } from "@/types";
@@ -32,7 +34,7 @@ export default function EmployeeProfilePage() {
   const { data, error, loading, reload } = useApiData<Bundle>(`/api/employees/${params.id}`);
   const org = useApiData<{ departments: Department[]; designations: Designation[]; shifts: Shift[] }>("/api/org");
   const people = useApiData<{ items: Employee[] }>("/api/employees?status=all");
-  const [tab, setTab] = useState<"overview" | "personal" | "employment" | "attendance" | "leave" | "documents" | "account" | "edit">("overview");
+  const [tab, setTab] = useState<"overview" | "personal" | "employment" | "attendance" | "leave" | "documents" | "account" | "salary" | "edit">("overview");
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (sessionStorage.getItem("employee-tab") === "edit") {
@@ -44,6 +46,8 @@ export default function EmployeeProfilePage() {
   }, []);
   const documents = useApiData<{ items: EmployeeDocument[] }>(tab === "documents" ? `/api/employees/${params.id}/documents` : null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [documentToRemove, setDocumentToRemove] = useState<EmployeeDocument | null>(null);
+  const [uploading, setUploading] = useState(false);
   const employee = data?.employee;
 
   async function save(values: EmployeeInput, files: { file: File; kind: string }[], photo: File | null) {
@@ -53,12 +57,14 @@ export default function EmployeeProfilePage() {
       body.set("file", photo);
       await api(`/api/employees/${params.id}/photo`, { method: "POST", body });
     }
+    const failed: string[] = [];
     for (const file of files) {
       const body = new FormData();
       body.set("file", file.file);
       body.set("kind", file.kind);
-      await api(`/api/employees/${params.id}/documents`, { method: "POST", body });
+      try { await api(`/api/employees/${params.id}/documents`, { method: "POST", body }); } catch { failed.push(file.file.name); }
     }
+    if (failed.length) throw new Error(`The profile was saved. These files were not stored: ${failed.join(", ")}.`);
     toast.success("Employee updated");
     setTab("overview");
     await reload();
@@ -112,9 +118,9 @@ export default function EmployeeProfilePage() {
           </div>
         </div>
       </Card>
-      <div className="flex gap-2">
-        {(["overview", "personal", "employment", "attendance", "leave", "documents", "account", "edit"] as const).map((item) => (
-          <button key={item} onClick={() => setTab(item)} className={`rounded-full px-4 py-2 text-sm capitalize ${tab === item ? "bg-brand text-white" : "bg-card text-muted ring-1 ring-line"}`}>{item}</button>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {(["overview", "personal", "employment", "attendance", "leave", "salary", "documents", "account", "edit"] as const).map((item) => (
+          <button key={item} onClick={() => setTab(item)} className={`shrink-0 rounded-full px-4 py-2 text-sm capitalize ${tab === item ? "bg-brand text-white" : "bg-card text-muted ring-1 ring-line"}`}>{item}</button>
         ))}
       </div>
       {tab === "overview" ? (
@@ -137,6 +143,7 @@ export default function EmployeeProfilePage() {
           </Card>
         </div>
       ) : null}
+      {tab === "salary" && employee ? <SalaryPanel employeeId={employee.id} canEdit /> : null}
       {tab === "personal" || tab === "employment" ? (
         <div className="grid gap-4 lg:grid-cols-3">
           <Card className="p-5 lg:col-span-2">
@@ -211,7 +218,7 @@ export default function EmployeeProfilePage() {
               {data.leaves.map((leave) => (
                 <div key={leave.id} className="flex items-center justify-between gap-3 px-5 py-4 text-sm">
                   <div>
-                    <p className="font-medium">{LEAVE_LABELS[leave.type]} · {leave.days} day(s)</p>
+                    <p className="font-medium">{leaveLabel(leave.type)} · {leave.days} day(s)</p>
                     <p className="text-muted">{formatCompanyDate(leave.startDate)} – {formatCompanyDate(leave.endDate)}</p>
                   </div>
                   <StatusBadge value={leave.status} />
@@ -223,17 +230,45 @@ export default function EmployeeProfilePage() {
       ) : null}
       {tab === "documents" ? (
         <Card className="p-5">
-          {(documents.data?.items.length ?? 0) === 0 ? <EmptyState title="No documents" body="Upload a resume or certificate from Edit profile." /> : (
+          <form className="mb-5 grid gap-3 sm:grid-cols-[180px_1fr_auto] sm:items-end" onSubmit={async (event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            const file = form.get("file");
+            if (!(file instanceof File) || file.size === 0) { toast.error("Choose a PDF or image."); return; }
+            const problem = documentFileProblem(file);
+            if (problem) { toast.error(problem); return; }
+            form.set("kind", String(form.get("kind") || "other"));
+            setUploading(true);
+            try {
+              await api(`/api/employees/${params.id}/documents`, { method: "POST", body: form });
+              toast.success("Document saved");
+              event.currentTarget.reset();
+              await documents.reload();
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : "Could not upload the document.");
+            } finally {
+              setUploading(false);
+            }
+          }}>
+            <Field label="Kind"><Select name="kind" defaultValue="resume">{DOCUMENT_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
+            <Field label="File"><input name="file" type="file" accept="application/pdf,image/png,image/jpeg,image/webp" required className="block w-full text-sm" /></Field>
+            <Button type="submit" disabled={uploading}>{uploading ? "Uploading…" : "Upload"}</Button>
+          </form>
+          {documents.loading ? <p className="text-sm text-muted">Loading documents…</p> : documents.error ? <EmptyState title="Documents unavailable" body={documents.error} /> : (documents.data?.items.length ?? 0) === 0 ? <EmptyState title="No documents" body="Upload a resume, identity proof, or certificate. Files stay private and open with a short-lived link." /> : (
             <div className="divide-y divide-line">
               {documents.data?.items.map((item) => (
                 <div key={item.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-                  <div><p className="font-medium capitalize">{item.kind}</p><p className="text-muted">{item.name}</p></div>
+                  <div><p className="font-medium">{documentKindLabel(item.kind)}</p><p className="text-muted">{item.name}{item.size ? ` · ${documentSize(item.size)}` : ""}{item.createdAt ? ` · ${new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.createdAt))}` : ""}{item.uploadedByName ? ` · ${item.uploadedByName}` : ""}</p></div>
                   <div className="flex gap-3">
                     <button className="font-medium text-brand" onClick={async () => {
-                      const result = await api<{ url: string }>(`/api/employees/${employee.id}/documents/${item.id}`);
-                      window.open(result.url, "_blank", "noopener");
+                      try {
+                        const result = await api<{ url: string }>(`/api/employees/${employee.id}/documents/${item.id}`);
+                        window.open(result.url, "_blank", "noopener");
+                      } catch (error) {
+                        toast.error(error instanceof Error ? error.message : "Could not open the document.");
+                      }
                     }}>Open</button>
-                    <button className="text-rose-600" onClick={async () => { await api(`/api/employees/${employee.id}/documents/${item.id}`, { method: "DELETE" }); toast.success("Document removed"); await documents.reload(); }}>Remove</button>
+                    <button className="text-rose-600" onClick={() => setDocumentToRemove(item)}>Remove</button>
                   </div>
                 </div>
               ))}
@@ -252,6 +287,22 @@ export default function EmployeeProfilePage() {
       {tab === "edit" && org.data ? (
         <Card className="p-6"><EmployeeForm initial={employee} departments={org.data.departments} designations={org.data.designations} shifts={org.data.shifts} managers={people.data?.items ?? []} submitLabel="Save changes" onSubmit={save} onCancel={() => setTab("overview")} /></Card>
       ) : null}
+      <Dialog open={Boolean(documentToRemove)} onClose={() => setDocumentToRemove(null)} title="Remove this document?" description="The private file is deleted. This does not change the employee record.">
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setDocumentToRemove(null)}>Cancel</Button>
+          <Button variant="danger" onClick={async () => {
+            if (!documentToRemove || !employee) return;
+            try {
+              await api(`/api/employees/${employee.id}/documents/${documentToRemove.id}`, { method: "DELETE" });
+              toast.success("Document removed");
+              setDocumentToRemove(null);
+              await documents.reload();
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : "Could not remove the document.");
+            }
+          }}>Remove</Button>
+        </div>
+      </Dialog>
       <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete this employee?" description="This is permanent and only works when there is no attendance history. Deactivate is the usual choice.">
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setConfirmDelete(false)}>Cancel</Button>

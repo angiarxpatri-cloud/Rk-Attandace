@@ -21,20 +21,20 @@ export function isFirebaseConfigured() {
   return firebasePublicConfig() != null;
 }
 
-function app(): FirebaseApp {
+export function firebaseApp(): FirebaseApp {
   const config = firebasePublicConfig();
   if (!config) throw new Error("Firebase web configuration is missing.");
   return getApps().length ? getApp() : initializeApp(config);
 }
 
 export function firebaseAuth() {
-  return getAuth(app());
+  return getAuth(firebaseApp());
 }
 
 export function firebaseDb() {
-  return getFirestore(app());
+  return getFirestore(firebaseApp());
 }
 
 export function firebaseStorage() {
-  return getStorage(app());
+  return getStorage(firebaseApp());
 }

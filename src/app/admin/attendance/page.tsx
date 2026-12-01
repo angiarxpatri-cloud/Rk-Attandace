@@ -33,6 +33,8 @@ type Row = {
   earlyMinutes: number;
   overtimeMinutes: number;
   status: AttendanceStatus;
+  source: string;
+  remark: string;
   openSession: boolean;
   verification: string;
 };
@@ -47,6 +49,8 @@ type Register = {
     onLeave: number;
     lateArrivals: number;
     halfDay: number;
+    earlyDepartures: number;
+    checkedOut: number;
     inside: number;
     attendancePercentage: number;
   };
@@ -97,6 +101,7 @@ export default function AttendancePage() {
   const stats = register.data?.stats;
 
   async function correct(form: FormData) {
+    if (!window.confirm("Save this correction? The calculated times stay in the audit log.")) return;
     await postJson("/api/attendance/correct", {
       employeeId: String(form.get("employeeId")),
       date: String(form.get("date") || register.data?.date || ""),
@@ -120,7 +125,9 @@ export default function AttendancePage() {
 
   function exportHref(format: string) {
     const day = register.data?.date ?? "";
-    return `/api/reports?type=daily&from=${day}&to=${day}&departmentId=${departmentId}&designationId=${designationId}&shiftId=${shiftId}&status=${status}&format=${format}`;
+    const params = new URLSearchParams({ type: "daily", from: day, to: day, departmentId, designationId, shiftId, status, format });
+    if (q.trim()) params.set("q", q.trim());
+    return `/api/reports?${params.toString()}`;
   }
 
   return (
@@ -137,9 +144,11 @@ export default function AttendancePage() {
         <StatCard label="Absent today" value={stats?.absentToday} icon={UserX} tone="bg-rose-50 text-rose-700" loading={register.loading} />
         <StatCard label="On leave" value={stats?.onLeave} icon={Palmtree} tone="bg-sky-50 text-sky-700" loading={register.loading} />
         <StatCard label="Late arrivals" value={stats?.lateArrivals} icon={Timer} tone="bg-amber-50 text-amber-800" loading={register.loading} />
-        <StatCard label="Half day" value={stats?.halfDay} icon={Clock} tone="bg-orange-50 text-orange-800" loading={register.loading} />
-        <StatCard label="Attendance" value={stats ? `${stats.attendancePercentage}%` : null} icon={Percent} tone="bg-indigo-50 text-indigo-700" loading={register.loading} />
-        <StatCard label="Currently inside" value={stats?.inside} icon={DoorOpen} tone="bg-emerald-50 text-emerald-700" loading={register.loading} />
+        <StatCard label="Half day" value={stats?.halfDay} icon={Clock} tone="bg-orange-50 text-orange-800 dark:bg-orange-500/15 dark:text-orange-200" loading={register.loading} />
+        <StatCard label="Early departures" value={stats?.earlyDepartures} icon={Timer} tone="bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-200" loading={register.loading} />
+        <StatCard label="Checked out" value={stats?.checkedOut} icon={DoorOpen} tone="bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-200" loading={register.loading} />
+        <StatCard label="Attendance" value={stats ? `${stats.attendancePercentage}%` : null} icon={Percent} tone="bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200" loading={register.loading} />
+        <StatCard label="Currently inside" value={stats?.inside} icon={DoorOpen} tone="bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200" loading={register.loading} />
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
         <Card className="p-4">
@@ -181,6 +190,7 @@ export default function AttendancePage() {
         <Activity title="Recent check-ins" rows={register.data?.recentIn ?? []} zone={zone} empty="No check-ins for this date." />
         <Activity title="Recent check-outs" rows={register.data?.recentOut ?? []} zone={zone} empty="No check-outs for this date." />
         <Activity title="Late arrivals" rows={register.data?.late ?? []} zone={zone} empty="No late arrivals." late />
+        <Activity title="Early departures" rows={register.data?.early ?? []} zone={zone} empty="No early departures." early />
       </div>
       <Card>
         <div className="grid gap-3 border-b border-line p-4 md:grid-cols-3 xl:grid-cols-6">
@@ -203,12 +213,23 @@ export default function AttendancePage() {
             <a className="text-sm font-medium text-brand" href={exportHref("pdf")}>PDF</a>
           </div>
         </div>
-        {register.error ? <EmptyState title="Attendance could not load" body={register.error} /> : rows.length === 0 ? <EmptyState title="Nothing for this filter" body="Try another date, or wait until the shift and grace period have started." /> : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] text-left text-sm">
+        {register.loading ? <p className="p-6 text-sm text-muted">Loading the register…</p> : register.error ? <EmptyState title="Attendance could not load" body={register.error} /> : rows.length === 0 ? <EmptyState title="Nothing for this filter" body="Try another date, or wait until the shift and grace period have started." /> : (
+          <>
+            <div className="space-y-3 p-4 md:hidden">
+              {visible.map((row) => (
+                <Link key={row.employeeId} href={`/admin/attendance/${row.employeeId}`} className="block rounded-2xl border border-line p-3">
+                  <span className="flex items-center justify-between gap-2"><span className="font-medium">{row.employeeName}</span><StatusBadge value={row.status} /></span>
+                  <span className="mt-1 block text-xs text-muted">{row.employeeCode} · {row.departmentName} · {row.designationName}</span>
+                  <span className="mt-2 block text-sm">{formatCompanyTime(row.checkInAt, zone ?? "Asia/Kolkata")} – {formatCompanyTime(row.checkOutAt, zone ?? "Asia/Kolkata")} · {formatMinutes(row.workMinutes)}</span>
+                  <span className="mt-1 block text-xs text-muted">{row.source}{row.lateMinutes ? ` · Late ${formatMinutes(row.lateMinutes)}` : ""}{row.earlyMinutes ? ` · Early ${formatMinutes(row.earlyMinutes)}` : ""}{row.remark ? ` · ${row.remark}` : ""}</span>
+                </Link>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[1200px] text-left text-sm">
               <thead className="border-y border-line text-xs uppercase text-muted">
                 <tr>
-                  {["ID", "Employee", "Department", "Designation", "Shift", "In", "Out", "Work", "Late", "Overtime", "Status", "Verification", ""].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}
+                  {["ID", "Employee", "Department", "Designation", "Shift", "In", "Out", "Work", "Late", "Early", "Overtime", "Status", "Source", "Remarks", "Verification", ""].map((label) => <th key={label || "open"} className="px-3 py-2 font-medium">{label}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -222,16 +243,20 @@ export default function AttendancePage() {
                     <td className="px-3 py-2">{formatCompanyTime(row.checkInAt, zone ?? "Asia/Kolkata")}</td>
                     <td className="px-3 py-2">{formatCompanyTime(row.checkOutAt, zone ?? "Asia/Kolkata")}</td>
                     <td className="px-3 py-2">{formatMinutes(row.workMinutes)}</td>
-                    <td className="px-3 py-2">{row.lateMinutes || "—"}</td>
+                    <td className="px-3 py-2">{row.lateMinutes ? formatMinutes(row.lateMinutes) : "—"}</td>
+                    <td className="px-3 py-2">{row.earlyMinutes ? formatMinutes(row.earlyMinutes) : "—"}</td>
                     <td className="px-3 py-2">{row.overtimeMinutes ? formatMinutes(row.overtimeMinutes) : "—"}</td>
                     <td className="px-3 py-2"><StatusBadge value={row.status} /></td>
+                    <td className="px-3 py-2">{row.source}</td>
+                    <td className="px-3 py-2">{row.remark || "—"}</td>
                     <td className="px-3 py-2">{row.verification}</td>
                     <td className="px-3 py-2"><Link className="text-brand" href={`/admin/attendance/${row.employeeId}`}>History</Link></td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
         <div className="flex items-center justify-between px-4 py-3 text-sm">
           <span className="text-muted">{rows.length} people</span>
@@ -267,7 +292,7 @@ export default function AttendancePage() {
   );
 }
 
-function Activity({ title, rows, zone, empty, late }: { title: string; rows: Row[]; zone?: string; empty: string; late?: boolean }) {
+function Activity({ title, rows, zone, empty, late, early }: { title: string; rows: Row[]; zone?: string; empty: string; late?: boolean; early?: boolean }) {
   return (
     <Card className="p-4">
       <h2 className="font-semibold">{title}</h2>
@@ -276,7 +301,7 @@ function Activity({ title, rows, zone, empty, late }: { title: string; rows: Row
           {rows.slice(0, 6).map((row) => (
             <li key={`${title}-${row.employeeId}`} className="flex items-center justify-between gap-3 py-2 text-sm">
               <span className="flex items-center gap-2"><Avatar name={row.employeeName} src={row.photoURL} /><span><span className="block font-medium">{row.employeeName}</span><span className="text-xs text-muted">{row.employeeCode} · {row.departmentName}</span></span></span>
-              <span className="text-right text-xs text-muted">{late ? `${row.lateMinutes} min late` : formatCompanyTime(row.checkOutAt && title.includes("out") ? row.checkOutAt : row.checkInAt, zone ?? "Asia/Kolkata")}</span>
+              <span className="text-right text-xs text-muted">{late ? `${row.lateMinutes} min late` : early ? `${row.earlyMinutes} min early` : formatCompanyTime(row.checkOutAt && title.includes("out") ? row.checkOutAt : row.checkInAt, zone ?? "Asia/Kolkata")}</span>
             </li>
           ))}
         </ul>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DOCUMENT_KINDS, documentFileProblem } from "@/lib/document-file";
 import { WEEKDAYS } from "@/lib/labels";
 import type { Department, Designation, Employee, Shift } from "@/types";
 import type { EmployeeInput } from "@/lib/validators";
@@ -33,14 +34,6 @@ const empty: EmployeeInput = {
 };
 
 const STEPS = ["Personal", "Employment", "Account", "Documents", "Review"];
-const DOCUMENT_KINDS = [
-  ["resume", "Resume"],
-  ["aadhaar", "Aadhaar"],
-  ["pan", "PAN"],
-  ["education", "Education"],
-  ["experience", "Experience"],
-  ["other", "Other"],
-] as const;
 
 export function EmployeeForm({
   initial,
@@ -123,7 +116,7 @@ export function EmployeeForm({
     }}>
       <div className="mb-6 flex flex-wrap gap-2">
         {STEPS.map((label, index) => (
-          <button type="button" key={label} onClick={() => { const problem = validate(step); if (index > step && problem) { setError(problem); return; } setError(""); setStep(index); }} className={`rounded-full px-3 py-1.5 text-sm ${step === index ? "bg-brand text-white" : "bg-slate-100 text-slate-600"}`}>
+          <button type="button" key={label} aria-current={step === index ? "step" : undefined} onClick={() => { const problem = validate(step); if (index > step && problem) { setError(problem); return; } setError(""); setStep(index); }} className={`rounded-full px-3 py-1.5 text-sm ${step === index ? "bg-brand text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"}`}>
             {index + 1}. {label}
           </button>
         ))}
@@ -146,9 +139,9 @@ export function EmployeeForm({
           <Field label="Date of birth"><Input type="date" value={values.dateOfBirth} onChange={(event) => set("dateOfBirth", event.target.value)} required /></Field>
           <Field label="Blood group"><Input value={values.bloodGroup} onChange={(event) => set("bloodGroup", event.target.value)} placeholder="Optional" /></Field>
           <Field label="Personal email"><Input type="email" value={values.personalEmail} onChange={(event) => set("personalEmail", event.target.value)} placeholder="Optional" /></Field>
-          <Field label="Mobile number"><Input value={values.mobile} onChange={(event) => set("mobile", event.target.value)} required /></Field>
+          <Field label="Mobile number"><Input type="tel" inputMode="tel" autoComplete="tel" value={values.mobile} onChange={(event) => set("mobile", event.target.value)} required /></Field>
           <Field label="Emergency contact"><Input value={values.emergencyContactName} onChange={(event) => set("emergencyContactName", event.target.value)} required /></Field>
-          <Field label="Emergency phone"><Input value={values.emergencyContactPhone} onChange={(event) => set("emergencyContactPhone", event.target.value)} required /></Field>
+          <Field label="Emergency phone"><Input type="tel" inputMode="tel" autoComplete="tel" value={values.emergencyContactPhone} onChange={(event) => set("emergencyContactPhone", event.target.value)} required /></Field>
           <div className="md:col-span-2"><Field label="Current address"><Textarea value={values.address} onChange={(event) => set("address", event.target.value)} required /></Field></div>
           <div className="md:col-span-2"><Field label="Permanent address"><Textarea value={values.permanentAddress} onChange={(event) => set("permanentAddress", event.target.value)} /></Field></div>
         </div>
@@ -201,7 +194,7 @@ export function EmployeeForm({
             <div className="flex flex-wrap gap-2">
               {WEEKDAYS.map((day, index) => {
                 const selected = values.weeklyOff.includes(index);
-                return <button type="button" key={day} onClick={() => set("weeklyOff", selected ? values.weeklyOff.filter((item) => item !== index) : [...values.weeklyOff, index])} className={`rounded-full px-3 py-1.5 text-sm ${selected ? "bg-brand text-white" : "bg-slate-100 text-slate-600"}`}>{day}</button>;
+                return <button type="button" key={day} aria-pressed={selected} onClick={() => set("weeklyOff", selected ? values.weeklyOff.filter((item) => item !== index) : [...values.weeklyOff, index])} className={`rounded-full px-3 py-1.5 text-sm ${selected ? "bg-brand text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"}`}>{day}</button>;
               })}
             </div>
           </div>
@@ -223,7 +216,11 @@ export function EmployeeForm({
             <Input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={(event) => {
               const file = event.target.files?.[0];
               const kind = (document.getElementById("doc-kind") as HTMLSelectElement | null)?.value || "other";
-              if (file) setDocuments((current) => [...current, { file, kind }]);
+              if (file) {
+                const problem = documentFileProblem(file);
+                if (problem) setError(problem);
+                else { setError(""); setDocuments((current) => [...current, { file, kind }]); }
+              }
               event.target.value = "";
             }} />
           </div>

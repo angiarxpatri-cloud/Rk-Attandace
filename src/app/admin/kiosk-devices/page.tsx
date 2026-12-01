@@ -51,7 +51,15 @@ export default function KioskDevicesPage() {
                     <p key={`${event.at}-${event.employeeCode}-${event.action}`} className="text-xs text-muted">{formatCompanyDateTime(event.at, zone)} · {event.employeeCode} {event.action === "check_in" ? "checked in" : "checked out"}</p>
                   ))}
                 </div>
-                <Button variant="secondary" onClick={async () => { await patchJson("/api/devices", { id: device.id, active: !device.active }); toast.success(device.active ? "Device deactivated" : "Device activated"); await devices.reload(); }}>{device.active ? "Deactivate" : "Activate"}</Button>
+                <Button variant="secondary" onClick={async () => {
+                  try {
+                    await patchJson("/api/devices", { id: device.id, active: !device.active });
+                    toast.success(device.active ? "Device deactivated" : "Device activated");
+                    await devices.reload();
+                  } catch (error) {
+                    toast.error(error instanceof Error ? error.message : "Could not update this terminal.");
+                  }
+                }}>{device.active ? "Deactivate" : "Activate"}</Button>
               </div>
             ))}
           </div>

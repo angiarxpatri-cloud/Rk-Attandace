@@ -43,12 +43,16 @@ type Payload = {
     absent: number;
     leave: number;
     late: number;
+    early: number;
     halfDay: number;
+    weeklyOff: number;
+    holiday: number;
     workMinutes: number;
     overtimeMinutes: number;
     attendancePercentage: number;
   };
   days: Day[];
+  corrections: { id: string; date: string; reason: string; note: string; actorName: string; at: string | null; beforeStatus: string; afterStatus: string }[];
 };
 
 const COLORS: Record<string, string> = {
@@ -57,7 +61,7 @@ const COLORS: Record<string, string> = {
   absent: "bg-rose-500",
   on_leave: "bg-sky-500",
   half_day: "bg-orange-500",
-  weekly_off: "bg-slate-300",
+  weekly_off: "bg-slate-300 dark:bg-slate-500",
   holiday: "bg-violet-500",
   incomplete: "bg-orange-300",
 };
@@ -108,7 +112,7 @@ export default function EmployeeAttendancePage() {
         description="Month totals use the assigned shift, leave, holidays, and server punch times. Overtime shown here is calculated and is not approved for pay."
         actions={<div className="flex gap-2"><Button variant="secondary" onClick={() => setCursor(shiftMonths(cursor, -1))}>Previous</Button><Button variant="secondary" onClick={() => setCursor(shiftMonths(cursor, 1))}>Next</Button></div>}
       />
-      {history.error ? <EmptyState title="Could not load this employee" body={history.error} /> : (
+      {history.loading ? <p className="text-sm text-muted">Loading this month…</p> : history.error ? <EmptyState title="Could not load this employee" body={history.error} /> : (
         <>
           <Card className="flex flex-wrap items-center gap-4 p-4">
             <Avatar name={history.data?.employee.fullName ?? ""} src={history.data?.employee.photoURL} />
@@ -124,7 +128,10 @@ export default function EmployeeAttendancePage() {
               ["Absent", history.data?.summary.absent],
               ["Leave", history.data?.summary.leave],
               ["Late", history.data?.summary.late],
+              ["Early", history.data?.summary.early],
               ["Half day", history.data?.summary.halfDay],
+              ["Weekly off", history.data?.summary.weeklyOff],
+              ["Holiday", history.data?.summary.holiday],
               ["Work", formatMinutes(history.data?.summary.workMinutes)],
               ["Overtime", formatMinutes(history.data?.summary.overtimeMinutes)],
               ["Attendance", history.data ? `${history.data.summary.attendancePercentage}%` : "—"],
@@ -171,7 +178,7 @@ export default function EmployeeAttendancePage() {
           <Card>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-line text-xs uppercase text-muted"><tr>{["Date", "In", "Out", "Work", "Late", "Status", "Verification"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr></thead>
+                <thead className="border-b border-line text-xs uppercase text-muted"><tr>{["Date", "In", "Out", "Work", "Late", "Early", "Status", "Verification"].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr></thead>
                 <tbody>
                   {(history.data?.days ?? []).map((day) => (
                     <tr key={day.date} className="border-b border-line/70">
@@ -179,7 +186,8 @@ export default function EmployeeAttendancePage() {
                       <td className="px-3 py-2">{formatCompanyTime(day.checkInAt, history.data?.timezone ?? "Asia/Kolkata")}</td>
                       <td className="px-3 py-2">{formatCompanyTime(day.checkOutAt, history.data?.timezone ?? "Asia/Kolkata")}</td>
                       <td className="px-3 py-2">{formatMinutes(day.workMinutes)}</td>
-                      <td className="px-3 py-2">{day.lateMinutes || "—"}</td>
+                      <td className="px-3 py-2">{day.lateMinutes ? formatMinutes(day.lateMinutes) : "—"}</td>
+                      <td className="px-3 py-2">{day.earlyMinutes ? formatMinutes(day.earlyMinutes) : "—"}</td>
                       <td className="px-3 py-2"><StatusBadge value={day.status} /></td>
                       <td className="px-3 py-2">{day.verification}</td>
                     </tr>
@@ -187,6 +195,20 @@ export default function EmployeeAttendancePage() {
                 </tbody>
               </table>
             </div>
+          </Card>
+          <Card className="p-4">
+            <h2 className="font-semibold">Correction history</h2>
+            {(history.data?.corrections.length ?? 0) === 0 ? <p className="mt-3 text-sm text-muted">No manual correction was saved in this month.</p> : (
+              <ul className="mt-3 divide-y divide-line text-sm">
+                {history.data?.corrections.map((item) => (
+                  <li key={item.id} className="py-3">
+                    <p className="font-medium">{formatCompanyDate(item.date)} · {item.actorName || "HR"}</p>
+                    <p className="text-muted">{item.reason}{item.note ? ` · ${item.note}` : ""}</p>
+                    <p className="text-xs text-muted">{item.beforeStatus || "—"} → {item.afterStatus || "—"}{item.at ? ` · ${formatCompanyTime(item.at, history.data?.timezone ?? "Asia/Kolkata")}` : ""}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         </>
       )}

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { requireUser } from "@/lib/server/auth";
 import { readJson, withApi } from "@/lib/server/http";
+import { rateLimit } from "@/lib/server/rate-limit";
 import { clearDevice, pairDevice, pairedDevice } from "@/lib/server/kiosk-device";
 
 export async function GET() {
@@ -14,6 +15,7 @@ export async function GET() {
 export async function POST(request: Request) {
   return withApi(async () => {
     await requireUser(["kiosk", "hr_admin", "super_admin"]);
+    rateLimit("kiosk:pair", 20, 10 * 60_000);
     const input = await readJson(request, z.object({ deviceKey: z.string().min(10) }));
     return Response.json(await pairDevice(input.deviceKey));
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Delete, Wifi, WifiOff } from "lucide-react";
@@ -33,10 +33,10 @@ type Result = {
   serverTime: string | null;
 };
 
-type Phase = "welcome" | "person" | "consent" | "camera" | "processing" | "success" | "error";
+type Phase = "welcome" | "person" | "consent" | "camera" | "preview" | "processing" | "success" | "error";
 
 export default function KioskPage() {
-  const { user, loading } = useAuth();
+  const { user, loading, signOut } = useAuth();
   const router = useRouter();
   const [paired, setPaired] = useState<boolean | null>(null);
   const [terminal, setTerminal] = useState("");
@@ -51,6 +51,8 @@ export default function KioskPage() {
   const [consent, setConsent] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [idleSeconds, setIdleSeconds] = useState(60);
+  const requestId = useRef("");
 
   const reset = useCallback(() => {
     setCode("");
@@ -60,6 +62,7 @@ export default function KioskPage() {
     setResult(null);
     setMessage("");
     setPhase("welcome");
+    requestId.current = "";
   }, []);
 
   useEffect(() => {
@@ -73,9 +76,14 @@ export default function KioskPage() {
     api<{ paired: boolean; name?: string }>("/api/kiosk/device")
       .then((payload) => { setPaired(payload.paired); setTerminal(payload.name || ""); })
       .catch(() => setPaired(false));
-    api<{ settings: { companyName: string; logoURL: string; timezone: string } }>("/api/settings")
-      .then((payload) => setCompany(payload.settings))
+    api<{ settings: { companyName: string; logoURL: string; timezone: string; attendanceDevice?: { kioskIdleSeconds?: number } } }>("/api/settings")
+      .then((payload) => {
+        setCompany(payload.settings);
+        const idle = payload.settings.attendanceDevice?.kioskIdleSeconds;
+        if (idle) setIdleSeconds(idle);
+      })
       .catch(() => undefined);
+    if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     const clock = window.setInterval(() => setNow(new Date()), 1000);
     const onlineListener = () => setOnline(navigator.onLine);
     onlineListener();
@@ -96,9 +104,9 @@ export default function KioskPage() {
 
   useEffect(() => {
     if (phase === "welcome" || phase === "success" || phase === "processing") return;
-    const timer = window.setTimeout(reset, 60_000);
+    const timer = window.setTimeout(reset, idleSeconds * 1000);
     return () => window.clearTimeout(timer);
-  }, [phase, code, photo, reset]);
+  }, [phase, code, photo, reset, idleSeconds]);
 
   async function findEmployee(event?: React.FormEvent) {
     event?.preventDefault();
@@ -134,10 +142,12 @@ export default function KioskPage() {
     setBusy(true);
     setPhase("processing");
     try {
+      if (!requestId.current) requestId.current = crypto.randomUUID();
       const payload = await postJson<Result>("/api/kiosk/punch", {
         employeeCode: lookup.employee.employeeCode,
         imageBase64: image,
         expectedAction: lookup.nextAction,
+        requestId: requestId.current,
       });
       setResult(payload);
       setPhase("success");
@@ -175,16 +185,16 @@ export default function KioskPage() {
           <p className="mt-2 text-sm text-slate-400">Enter the device key from Kiosk devices. It is kept in a secure cookie, not in browser storage.</p>
           <input name="key" required className="mt-6 h-14 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-lg outline-none" placeholder="kiosk_…" />
           {message ? <p className="mt-3 text-sm text-amber-200">{message}</p> : null}
-          <button className="mt-4 h-12 w-full rounded-2xl bg-brand font-medium">Pair terminal</button>
+          <button className="mt-4 h-16 w-full rounded-2xl bg-brand text-lg font-medium">Pair terminal</button>
         </form>
       </main>
     );
   }
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#111827] text-white">
-      <div className="relative mx-auto flex min-h-screen max-w-5xl flex-col px-5 py-6">
-        <header className="flex items-center justify-between gap-3">
+    <main className="relative min-h-screen overflow-x-hidden overflow-y-auto bg-[#111827] text-white">
+      <div className="relative mx-auto flex min-h-screen max-w-5xl flex-col px-5 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             {company?.logoURL ? <img src={company.logoURL} alt="RK Life Care Inc" className="h-14 w-auto max-w-[180px] rounded-xl bg-white object-contain p-1" /> : <Mark />}
             <div className="min-w-0">
@@ -193,9 +203,10 @@ export default function KioskPage() {
             </div>
           </div>
           <div className="text-right">
-            <p className="font-mono text-3xl font-semibold tracking-tight sm:text-4xl" suppressHydrationWarning>{clock}</p>
+            <p className="font-mono text-2xl font-semibold tracking-tight sm:text-4xl" suppressHydrationWarning>{clock}</p>
             <p className="text-sm text-slate-400">{dateLabel}</p>
-            <p className={`mt-1 inline-flex items-center gap-1 text-xs ${online ? "text-emerald-300" : "text-rose-300"}`}>{online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}{online ? "Online" : "Offline"}</p>
+            <p className={`mt-1 inline-flex items-center justify-end gap-1 text-xs ${online ? "text-emerald-300" : "text-rose-300"}`}>{online ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}{online ? "Online" : "Offline"}</p>
+            <button type="button" className="mt-1 text-xs text-slate-400 underline-offset-2 hover:underline" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen().catch(() => undefined); }}>Full screen</button>
           </div>
         </header>
         <section className="flex flex-1 items-center justify-center py-8">
@@ -203,14 +214,15 @@ export default function KioskPage() {
             {phase === "welcome" ? (
               <motion.form key="welcome" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} onSubmit={findEmployee} className="w-full max-w-xl text-center">
                 <p className="text-sm uppercase tracking-[0.2em] text-indigo-200">Welcome to {companyName}</p>
-                <h1 className="mt-3 text-4xl font-semibold sm:text-5xl">Please enter your Employee ID to mark attendance.</h1>
-                <input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoFocus className="mt-8 h-16 w-full rounded-3xl border border-white/10 bg-white/5 text-center font-mono text-3xl tracking-[0.14em] outline-none focus:border-indigo-300" placeholder="EMP-0001" />
+                <h1 className="mt-3 text-3xl font-semibold sm:text-5xl landscape:text-4xl">Please enter your Employee ID to mark attendance.</h1>
+                <input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoFocus autoComplete="off" inputMode="text" enterKeyHint="go" className="mt-8 h-16 w-full rounded-3xl border border-white/10 bg-white/5 text-center font-mono text-3xl tracking-[0.14em] outline-none focus:border-indigo-300" placeholder="EMP-0001" />
                 <div className="mt-4 grid grid-cols-3 gap-2">
                   {["1", "2", "3", "4", "5", "6", "7", "8", "9", "E", "0", "⌫"].map((key) => (
-                    <button type="button" key={key} className="h-14 rounded-2xl bg-white/5 text-xl" onClick={() => setCode((value) => key === "⌫" ? value.slice(0, -1) : key === "E" ? (value.startsWith("EMP-") ? value : "EMP-") : value + key)}>{key === "⌫" ? <Delete className="mx-auto h-5 w-5" /> : key}</button>
+                    <button type="button" key={key} className="h-16 rounded-2xl bg-white/10 text-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-200 active:bg-white/20 landscape:h-12" onClick={() => setCode((value) => key === "⌫" ? value.slice(0, -1) : key === "E" ? (value.startsWith("EMP-") ? value : "EMP-") : value + key)}>{key === "⌫" ? <Delete className="mx-auto h-5 w-5" /> : key}</button>
                   ))}
                 </div>
-                <button disabled={busy || code.length < 4 || !online} className="mt-4 h-14 w-full rounded-2xl bg-brand text-lg font-medium disabled:opacity-50">{busy ? "Looking up…" : "Continue"}</button>
+                <button disabled={busy || code.trim().length < 3 || !online} className="mt-4 h-16 w-full rounded-2xl bg-brand text-lg font-medium disabled:opacity-50">{busy ? "Looking up…" : "Continue"}</button>
+                <p className="mt-4 text-sm text-slate-400">The next step uses the front camera. Allow camera access when the browser asks. This terminal does not lock the Android device.</p>
               </motion.form>
             ) : null}
             {phase === "person" && lookup ? (
@@ -229,8 +241,8 @@ export default function KioskPage() {
                 </p>
                 <p className="mt-3 text-sm text-slate-600">{lookup.verification.configured ? "The next step compares the live selfie with the registered photo and runs the provider's liveness check." : lookup.manualFallback ? "Face matching is unavailable. The selfie stays private for HR to review. It is not marked face-verified unless HR confirms it." : "Face matching is unavailable. The selfie is stored as private audit evidence and is not marked as face-verified."}</p>
                 <div className="mt-5 grid grid-cols-2 gap-3">
-                  <button onClick={reset} className="h-12 rounded-2xl border">Cancel</button>
-                  <button onClick={() => { if (lookup.requireSelfie) setPhase("consent"); else void confirm(""); }} className="h-12 rounded-2xl bg-brand text-white">{lookup.requireSelfie ? "Continue" : "Record attendance"}</button>
+                  <button onClick={reset} className="h-14 rounded-2xl border">Cancel</button>
+                  <button onClick={() => { if (lookup.requireSelfie) setPhase("consent"); else void confirm(""); }} className="h-14 rounded-2xl bg-brand text-white">{lookup.requireSelfie ? "Continue" : "Record attendance"}</button>
                 </div>
               </motion.div>
             ) : null}
@@ -238,20 +250,27 @@ export default function KioskPage() {
               <motion.div key="consent" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-lg rounded-[32px] bg-white p-6 text-slate-900">
                 <h2 className="text-2xl font-semibold">Camera and privacy</h2>
                 <p className="mt-3 text-sm text-slate-600">The front camera captures one selfie for this punch. It is stored privately for HR review. {lookup.verification.configured ? "An external provider compares it with your profile photo and checks liveness." : "No face-recognition provider is configured, so this image is not an identity match."}</p>
-                <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I agree to this selfie being used for today's attendance record.</label>
+                <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} /> I agree to this selfie being used for this attendance record.</label>
                 <div className="mt-5 grid grid-cols-2 gap-3">
-                  <button onClick={() => setPhase("person")} className="h-12 rounded-2xl border">Back</button>
-                  <button disabled={!consent} onClick={() => setPhase("camera")} className="h-12 rounded-2xl bg-brand text-white disabled:opacity-40">Open camera</button>
+                  <button onClick={() => setPhase("person")} className="h-14 rounded-2xl border">Back</button>
+                  <button disabled={!consent} onClick={() => setPhase("camera")} className="h-14 rounded-2xl bg-brand text-white disabled:opacity-40">Open camera</button>
                 </div>
               </motion.div>
             ) : null}
             {phase === "camera" ? (
               <motion.div key="camera" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="w-full max-w-xl">
-                <KioskCamera onError={onCameraError} onCapture={(image) => { setPhoto(image); }} />
-                {photo ? <img src={photo} alt="Captured selfie" className="mx-auto mt-4 h-24 w-24 rounded-2xl object-cover" /> : null}
+                <KioskCamera onError={onCameraError} onCapture={(image) => { setPhoto(image); setPhase("preview"); }} />
+                <button type="button" onClick={() => setPhase("consent")} className="mt-3 h-14 w-full rounded-2xl bg-white/10">Back</button>
+              </motion.div>
+            ) : null}
+            {phase === "preview" && photo ? (
+              <motion.div key="preview" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md text-center">
+                <h2 className="text-2xl font-semibold">Check this selfie</h2>
+                <p className="mt-2 text-sm text-slate-300">Retake it if your face is not clear. Confirming sends this image and records {lookup?.nextAction === "check_out" ? "a check-out" : "a check-in"}.</p>
+                <img src={photo} alt="Captured selfie preview" className="mx-auto mt-4 h-64 w-48 rounded-[28px] object-cover" />
                 <div className="mt-4 grid grid-cols-2 gap-3">
-                  <button onClick={() => { setPhoto(""); setPhase("consent"); }} className="h-14 rounded-2xl bg-white/10">Retake later</button>
-                  <button disabled={!photo || busy} onClick={() => void confirm()} className="h-14 rounded-2xl bg-brand font-medium disabled:opacity-40">{lookup?.nextAction === "check_out" ? "Check out" : "Check in"}</button>
+                  <button type="button" onClick={() => { setPhoto(""); setPhase("camera"); }} className="h-16 rounded-2xl bg-white/10 text-lg">Retake</button>
+                  <button type="button" disabled={busy} onClick={() => void confirm()} className="h-16 rounded-2xl bg-brand text-lg font-medium disabled:opacity-40">{lookup?.nextAction === "check_out" ? "Check out" : "Check in"}</button>
                 </div>
               </motion.div>
             ) : null}
@@ -280,11 +299,13 @@ export default function KioskPage() {
               <motion.div key="error" initial={{ x: -8 }} animate={{ x: [0, -8, 8, 0] }} className="w-full max-w-md rounded-[32px] bg-white p-6 text-center text-slate-900">
                 <h2 className="text-2xl font-semibold">Not recorded</h2>
                 <p className="mt-2 text-sm text-slate-600">{message}</p>
-                <button onClick={reset} className="mt-6 h-12 w-full rounded-2xl bg-slate-900 text-white">Try again</button>
+                <p className="mt-2 text-xs text-slate-400">This screen returns to the welcome screen if it is left idle.</p>
+                <button onClick={reset} className="mt-6 h-16 w-full rounded-2xl bg-slate-900 text-lg text-white">Try again</button>
               </motion.div>
             ) : null}
           </AnimatePresence>
         </section>
+        {phase === "processing" ? null : <button type="button" className="self-center text-xs text-slate-500" onClick={() => void signOut().then(() => router.replace("/login"))}>Sign out of this terminal</button>}
       </div>
     </main>
   );

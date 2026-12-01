@@ -69,6 +69,7 @@ body {
   background: var(--app);
   color: var(--ink);
   font-family: var(--font-geist-sans), Inter, ui-sans-serif, system-ui, sans-serif;
+  overflow-x: clip;
 }
 
 * {
@@ -78,6 +79,34 @@ body {
 
 ::selection {
   background: rgba(79, 70, 229, 0.18);
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--brand) 70%, white);
+  outline-offset: 2px;
+}
+
+label:has(:required) > span:first-child::after {
+  content: " *";
+  color: #e11d48;
+}
+
+.dialog-panel {
+  animation: dialog-in 160ms ease;
+}
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 input,
@@ -97,6 +126,13 @@ main table th,
 main table td {
   padding: 0.85rem 1rem !important;
   vertical-align: middle;
+}
+
+@media (max-width: 640px) {
+  main table th,
+  main table td {
+    padding: 0.65rem 0.7rem !important;
+  }
 }
 
 main table thead th {

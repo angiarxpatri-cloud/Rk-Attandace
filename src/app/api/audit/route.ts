@@ -1,25 +1,39 @@
-import { requireRole } from "@/lib/server/auth";
-import { withApi } from "@/lib/server/http";
-import { adminDb } from "@/lib/firebase/admin";
-import { iso } from "@/lib/server/mappers";
+import { auditCsv, listAudit } from "@/lib/server/audit";
+import { requireUser } from "@/lib/server/auth";
+import { ApiError, withApi } from "@/lib/server/http";
 
-export async function GET() {
+export async function GET(request: Request) {
   return withApi(async () => {
-    await requireRole(["super_admin"]);
-    const snap = await adminDb().collection("auditLogs").orderBy("createdAt", "desc").limit(40).get();
-    const items = snap.docs.map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        actorUid: String(data.actorUid ?? ""),
-        actorName: String(data.actorName ?? ""),
-        action: String(data.action ?? ""),
-        entity: String(data.entity ?? ""),
-        entityId: String(data.entityId ?? ""),
-        summary: String(data.summary ?? ""),
-        createdAt: iso(data.createdAt),
-      };
-    });
-    return Response.json({ items });
+    const actor = await requireUser(["super_admin", "hr_admin"]);
+    const url = new URL(request.url);
+    const listed = await listAudit(actor, url, url.searchParams.get("format") === "csv" ? { pageSize: 1000, scanCap: 2000 } : undefined);
+    if (url.searchParams.get("format") === "csv") {
+      return new Response(auditCsv(listed.items), {
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": "attachment; filename=\"audit-logs.csv\"",
+          "X-Audit-Truncated": listed.nextCursor ? "1" : "0",
+        },
+      });
+    }
+    return Response.json(listed);
+  });
+}
+
+export async function POST() {
+  return withApi(async () => {
+    throw new ApiError(405, "Audit logs are written by the server and cannot be added from the client.");
+  });
+}
+
+export async function PATCH() {
+  return withApi(async () => {
+    throw new ApiError(405, "Audit logs cannot be edited or deleted.");
+  });
+}
+
+export async function DELETE() {
+  return withApi(async () => {
+    throw new ApiError(405, "Audit logs cannot be edited or deleted.");
   });
 }

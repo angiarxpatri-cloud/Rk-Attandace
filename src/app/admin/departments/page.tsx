@@ -3,18 +3,28 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
-import { Button, Card, Dialog, Field, Input, PageHeader, Select, StatusBadge, Textarea } from "@/components/ui";
+import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge, Textarea } from "@/components/ui";
 import { api, patchJson, postJson } from "@/lib/api";
 import type { Department, Designation, Employee } from "@/types";
 
 export default function OrganizationPage() {
-  const { data, reload } = useApiData<{ departments: Department[]; designations: Designation[] }>("/api/org");
+  const { data, error, loading, reload } = useApiData<{ departments: Department[]; designations: Designation[] }>("/api/org");
   const people = useApiData<{ items: Employee[] }>("/api/employees?status=all");
   const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const [removing, setRemoving] = useState<{ kind: "department" | "designation"; item: Department | Designation } | null>(null);
   const [kind, setKind] = useState<"department" | "designation" | null>(null);
   const [editing, setEditing] = useState<Department | Designation | null>(null);
-  const departments = useMemo(() => (data?.departments ?? []).filter((item) => `${item.name} ${item.code} ${item.headName ?? ""}`.toLowerCase().includes(query.toLowerCase())), [data, query]);
-  const designations = useMemo(() => (data?.designations ?? []).filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [data, query]);
+  const departments = useMemo(() => (data?.departments ?? []).filter((item) => {
+    if (status === "active" && !item.active) return false;
+    if (status === "inactive" && item.active) return false;
+    return `${item.name} ${item.code} ${item.headName ?? ""}`.toLowerCase().includes(query.toLowerCase());
+  }), [data, query, status]);
+  const designations = useMemo(() => (data?.designations ?? []).filter((item) => {
+    if (status === "active" && !item.active) return false;
+    if (status === "inactive" && item.active) return false;
+    return item.name.toLowerCase().includes(query.toLowerCase());
+  }), [data, query, status]);
 
   return (
     <div className="space-y-6">
@@ -24,11 +34,16 @@ export default function OrganizationPage() {
           <Button variant="secondary" onClick={() => { setEditing(null); setKind("designation"); }}>Add designation</Button>
         </>
       } />
-      <Card className="p-4"><Field label="Search"><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Department, code, or designation" /></Field></Card>
+      <Card className="grid gap-3 p-4 sm:grid-cols-2">
+        <Field label="Search"><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Department, code, or designation" /></Field>
+        <Field label="Status"><Select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All</option><option value="active">Active</option><option value="inactive">Inactive</option></Select></Field>
+      </Card>
+      {loading ? <p className="text-sm text-muted">Loading organization…</p> : error ? <Card><EmptyState title="Unavailable" body={error} /></Card> : null}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="font-semibold">Departments</h2>
           <div className="mt-4 divide-y divide-line">
+            {departments.length === 0 ? <p className="py-4 text-sm text-muted">No departments match this search.</p> : null}
             {departments.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 py-3 text-sm">
                 <div>
@@ -38,7 +53,7 @@ export default function OrganizationPage() {
                 </div>
                 <div className="flex gap-3">
                   <button className="font-medium text-brand" onClick={() => { setKind("department"); setEditing(item); }}>Edit</button>
-                  <button className="text-rose-600" onClick={async () => { await api(`/api/departments/${item.id}`, { method: "DELETE" }); toast.success("Department deleted"); await reload(); }}>Delete</button>
+                  <button className="text-rose-600" onClick={() => setRemoving({ kind: "department", item })}>Delete</button>
                 </div>
               </div>
             ))}
@@ -47,6 +62,7 @@ export default function OrganizationPage() {
         <Card className="p-5">
           <h2 className="font-semibold">Designations</h2>
           <div className="mt-4 divide-y divide-line">
+            {designations.length === 0 ? <p className="py-4 text-sm text-muted">No designations match this search.</p> : null}
             {designations.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 py-3 text-sm">
                 <div>
@@ -55,13 +71,26 @@ export default function OrganizationPage() {
                 </div>
                 <div className="flex gap-3">
                   <button className="font-medium text-brand" onClick={() => { setKind("designation"); setEditing(item); }}>Edit</button>
-                  <button className="text-rose-600" onClick={async () => { await api(`/api/designations/${item.id}`, { method: "DELETE" }); toast.success("Designation deleted"); await reload(); }}>Delete</button>
+                  <button className="text-rose-600" onClick={() => setRemoving({ kind: "designation", item })}>Delete</button>
                 </div>
               </div>
             ))}
           </div>
         </Card>
       </div>
+      <Dialog open={Boolean(removing)} onClose={() => setRemoving(null)} title="Delete this record" description="A department or designation that is already used on an employee, attendance, leave, or announcement record cannot be deleted. Mark it inactive instead.">
+        <Button onClick={async () => {
+          if (!removing) return;
+          try {
+            await api(`/api/${removing.kind === "department" ? "departments" : "designations"}/${removing.item.id}`, { method: "DELETE" });
+            toast.success("Deleted");
+            setRemoving(null);
+            await reload();
+          } catch (caught) {
+            toast.error(caught instanceof Error ? caught.message : "Could not delete this record.");
+          }
+        }}>Delete</Button>
+      </Dialog>
       <Dialog open={kind != null} onClose={() => setKind(null)} title={editing ? "Edit record" : kind === "department" ? "New department" : "New designation"}>
         <form className="space-y-3" onSubmit={async (event) => {
           event.preventDefault();

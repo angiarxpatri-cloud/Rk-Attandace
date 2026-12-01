@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { EmployeeForm } from "@/components/employee-form";
 import { useApiData } from "@/components/use-api";
@@ -15,22 +15,29 @@ export default function NewEmployeePage() {
   const org = useApiData<{ departments: Department[]; designations: Designation[]; shifts: Shift[] }>("/api/org");
   const people = useApiData<{ items: Employee[] }>("/api/employees?status=all");
   const [created, setCreated] = useState<{ employee: Employee; temporaryPassword: string } | null>(null);
+  const saved = useRef<{ employee: Employee; temporaryPassword: string } | null>(null);
 
   async function onSubmit(values: EmployeeInput, documents: { file: File; kind: string }[], photo: File | null) {
+    if (saved.current) {
+      throw new Error(`${saved.current.employee.employeeCode} is already saved. Open that profile to add any missing files.`);
+    }
     const result = await postJson<{ employee: Employee; temporaryPassword: string }>("/api/employees", values);
+    saved.current = result;
+    const failed: string[] = [];
     if (photo) {
       const body = new FormData();
       body.set("file", photo);
-      await api(`/api/employees/${result.employee.id}/photo`, { method: "POST", body });
+      try { await api(`/api/employees/${result.employee.id}/photo`, { method: "POST", body }); } catch { failed.push(photo.name); }
     }
     for (const document of documents) {
       const body = new FormData();
       body.set("file", document.file);
       body.set("kind", document.kind);
-      await api(`/api/employees/${result.employee.id}/documents`, { method: "POST", body });
+      try { await api(`/api/employees/${result.employee.id}/documents`, { method: "POST", body }); } catch { failed.push(document.file.name); }
     }
     setCreated(result);
-    toast.success(`${result.employee.fullName} added as ${result.employee.employeeCode}`);
+    if (failed.length) toast.error(`The employee was saved. These files were not stored: ${failed.join(", ")}. Upload them from the profile.`);
+    else toast.success(`${result.employee.fullName} added as ${result.employee.employeeCode}`);
   }
 
   return (

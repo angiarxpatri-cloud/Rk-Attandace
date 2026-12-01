@@ -8,9 +8,9 @@ export function useApiData<T>(path: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (options?: { silent?: boolean }) => {
     if (!path) return;
-    setLoading(true);
+    if (!options?.silent) setLoading(true);
     try {
       setData(await api<T>(path));
       setError(null);

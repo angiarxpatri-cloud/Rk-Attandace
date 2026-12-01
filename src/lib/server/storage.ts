@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "crypto";
+import { detectedDocumentType } from "@/lib/document-file";
 import { adminBucket } from "@/lib/firebase/admin";
 import { ApiError } from "@/lib/server/http";
 
@@ -23,11 +24,15 @@ export function assertImage(buffer: Buffer, contentType: string) {
 }
 
 export function assertDocument(buffer: Buffer, contentType: string) {
-  if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(contentType)) {
-    throw new ApiError(400, "Upload a PDF, JPG, PNG, or WebP file.");
-  }
   if (buffer.length < 32) throw new ApiError(400, "The file looks empty.");
   if (buffer.length > 5_000_000) throw new ApiError(400, "Document must be smaller than 5 MB.");
+  const detected = detectedDocumentType(buffer);
+  if (!detected) throw new ApiError(400, "Upload a PDF, JPG, PNG, or WebP file.");
+  const claimed = contentType === "image/jpg" ? "image/jpeg" : contentType;
+  if (claimed && claimed !== "application/octet-stream" && claimed !== detected) {
+    throw new ApiError(400, "The file contents do not match its type.");
+  }
+  return detected;
 }
 
 function raiseStorageError(error: unknown): never {

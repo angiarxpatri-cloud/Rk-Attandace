@@ -1,7 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { cloneElement, isValidElement, useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactElement, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -45,16 +45,18 @@ export function Card({ className, children }: { className?: string; children: Re
 }
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  const id = useId();
+  const control = isValidElement(children) ? cloneElement(children as ReactElement<{ id?: string }>, { id }) : children;
   return (
-    <label className="block space-y-1.5">
-      <span className="text-sm font-medium text-ink">{label}</span>
-      {children}
+    <div className="block space-y-1.5">
+      <label htmlFor={id} className="text-sm font-medium text-ink">{label}</label>
+      {control}
       {hint ? <span className="block text-xs text-muted">{hint}</span> : null}
-    </label>
+    </div>
   );
 }
 
-const control = "h-11 w-full rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15 dark:bg-[#0c1610]";
+const control = "h-11 w-full rounded-xl border border-line bg-white px-3 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-brand focus:ring-4 focus:ring-brand/15 dark:bg-[#0b1220]";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(control, props.className)} />;
@@ -123,7 +125,7 @@ export function EmptyState({ title, body, action }: { title: string; body: strin
 
 export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: string; actions?: ReactNode }) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
         {eyebrow ? <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">{eyebrow}</p> : null}
         <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
@@ -135,25 +137,36 @@ export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?:
 }
 
 export function Dialog({ open, title, description, onClose, children, wide }: { open: boolean; title: string; description?: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const titleId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
   useEffect(() => {
     if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    panelRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      previous?.focus();
+    };
+  }, [open]);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center">
       <button className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" aria-label="Close dialog" onClick={onClose} />
-      <div role="dialog" aria-modal="true" className={cn("relative z-10 max-h-[90vh] w-full overflow-auto rounded-3xl border border-line bg-card p-6 shadow-2xl", wide ? "max-w-3xl" : "max-w-lg")}>
+      <div ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cn("dialog-panel relative z-10 max-h-[90vh] w-full overflow-auto rounded-3xl border border-line bg-card p-6 shadow-2xl outline-none", wide ? "max-w-3xl" : "max-w-lg")}>
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold">{title}</h2>
+            <h2 id={titleId} className="text-lg font-semibold">{title}</h2>
             {description ? <p className="mt-1 text-sm text-muted">{description}</p> : null}
           </div>
-          <button onClick={onClose} className="rounded-lg p-1 text-muted hover:bg-slate-100 dark:hover:bg-white/5" aria-label="Close">
+          <button onClick={onClose} className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-slate-100 dark:hover:bg-white/5" aria-label="Close">
             <X className="h-4 w-4" />
           </button>
         </div>

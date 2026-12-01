@@ -1,13 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "firebase/auth";
+import { useEffect, useRef, useState } from "react";
 import { LogOut } from "lucide-react";
-import { toast } from "sonner";
-import { useAuth } from "@/components/auth-provider";
+import { ChangePasswordForm } from "@/components/change-password-form";
 import { FormDialog } from "@/components/form-dialog";
-import { Avatar, Button, Field, Input } from "@/components/ui";
-import { postJson } from "@/lib/api";
+import { Avatar } from "@/components/ui";
 import { ROLE_LABELS } from "@/lib/labels";
 import type { UserRole } from "@/types";
 
@@ -22,12 +19,23 @@ export function UserProfileMenu({
   photoURL: string;
   onSignOut: () => void;
 }) {
-  const { firebaseUser } = useAuth();
   const [open, setOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const onPointer = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node)) setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+    };
+  }, [open]);
   return (
-    <div className="relative">
-      <button className="flex items-center gap-2 rounded-xl border border-line bg-card py-1 pl-1 pr-3" aria-label="Account menu" onClick={() => setOpen((value) => !value)}>
+    <div className="relative" ref={panel}>
+      <button className="flex h-10 items-center gap-2 rounded-xl border border-line bg-card py-1 pl-1 pr-3" aria-label="Account menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <Avatar name={name} src={photoURL} className="h-8 w-8" />
         <span className="hidden max-w-28 truncate text-sm font-medium sm:block">{name}</span>
       </button>
@@ -43,22 +51,8 @@ export function UserProfileMenu({
           </button>
         </div>
       ) : null}
-      <FormDialog open={passwordOpen} title="Change password" description="Use the password you sign in with today." onClose={() => setPasswordOpen(false)}>
-        <form className="grid gap-3" onSubmit={async (event) => {
-          event.preventDefault();
-          if (!firebaseUser?.email) { toast.error("Sign in again to change your password."); return; }
-          const form = new FormData(event.currentTarget);
-          const credential = EmailAuthProvider.credential(firebaseUser.email, String(form.get("current")));
-          await reauthenticateWithCredential(firebaseUser, credential);
-          await updatePassword(firebaseUser, String(form.get("next")));
-          await postJson("/api/account/password", {});
-          toast.success("Password updated");
-          setPasswordOpen(false);
-        }}>
-          <Field label="Current password"><Input name="current" type="password" required /></Field>
-          <Field label="New password"><Input name="next" type="password" minLength={8} required /></Field>
-          <Button type="submit">Update password</Button>
-        </form>
+      <FormDialog open={passwordOpen} title="Change password" description="You will be signed out and must sign in with the new password." onClose={() => setPasswordOpen(false)}>
+        <ChangePasswordForm onDone={() => setPasswordOpen(false)} />
       </FormDialog>
     </div>
   );

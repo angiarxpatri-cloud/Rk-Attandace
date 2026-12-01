@@ -1,16 +1,11 @@
-import { requireAuth } from "@/lib/server/auth";
-import { audit } from "@/lib/server/audit";
-import { withApi } from "@/lib/server/http";
+import { changeOwnPassword } from "@/lib/server/auth";
+import { readJson, withApi } from "@/lib/server/http";
+import { ownPasswordSchema } from "@/lib/validators";
 
-export async function POST() {
+export async function POST(request: Request) {
   return withApi(async () => {
-    const actor = await requireAuth();
-    await audit(actor, {
-      action: "auth.password_changed",
-      entity: "users",
-      entityId: actor.uid,
-      summary: "Changed their own password.",
-    });
+    const input = await readJson(request, ownPasswordSchema);
+    await changeOwnPassword(input.currentPassword, input.newPassword);
     return Response.json({ ok: true });
   });
 }

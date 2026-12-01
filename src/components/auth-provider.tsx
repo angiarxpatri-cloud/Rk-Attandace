@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSignOut, type User } from "firebase/auth";
-import { api } from "@/lib/api";
+import { ApiClientError, api } from "@/lib/api";
 import { firebaseAuth, isFirebaseConfigured } from "@/lib/firebase/client";
 import type { SessionUser } from "@/types";
 
@@ -11,7 +11,7 @@ type AuthState = {
   firebaseUser: User | null;
   loading: boolean;
   configured: boolean;
-  signIn: (email: string, password: string) => Promise<SessionUser>;
+  signIn: (email: string, password: string, remember?: boolean) => Promise<SessionUser>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -35,10 +35,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((result) => {
         if (active) setUser(result.user);
       })
-      .catch(async () => {
+      .catch(async (error) => {
         if (!active) return;
         setUser(null);
-        await fetch("/api/auth/session", { method: "DELETE" }).catch(() => undefined);
+        if (error instanceof ApiClientError && (error.status === 401 || error.status === 403)) {
+          await fetch("/api/auth/session", { method: "DELETE" }).catch(() => undefined);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -47,6 +49,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, []);
+
+  const sessionUid = user?.uid ?? "";
+  useEffect(() => {
+    if (!sessionUid) return;
+    let active = true;
+    async function watchSession() {
+      try {
+        const result = await api<{ user: SessionUser }>("/api/auth/me");
+        if (active) setUser(result.user);
+      } catch (error) {
+        if (!active) return;
+        if (error instanceof ApiClientError && (error.status === 401 || error.status === 403)) {
+          setUser(null);
+          await fetch("/api/auth/session", { method: "DELETE" }).catch(() => undefined);
+        }
+      }
+    }
+    const timer = window.setInterval(() => void watchSession(), 60_000);
+    window.addEventListener("focus", watchSession);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", watchSession);
+    };
+  }, [sessionUid]);
 
   useEffect(() => {
     if (!configured) return;
@@ -59,13 +86,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     loading,
     configured,
     refresh,
-    async signIn(email, password) {
-      const credential = await signInWithEmailAndPassword(firebaseAuth(), email, password);
+    async signIn(email, password, remember = false) {
+      const credential = await signInWithEmailAndPassword(firebaseAuth(), email.trim(), password);
       let idToken = await credential.user.getIdToken(true);
-      const session = await api<{ refresh?: boolean }>("/api/auth/session", { method: "POST", body: JSON.stringify({ idToken }) });
+      const session = await api<{ refresh?: boolean }>("/api/auth/session", {
+        method: "POST",
+        body: JSON.stringify({ idToken, remember }),
+      });
       if (session.refresh) {
         idToken = await credential.user.getIdToken(true);
-        await api("/api/auth/session", { method: "POST", body: JSON.stringify({ idToken }) });
+        await api("/api/auth/session", { method: "POST", body: JSON.stringify({ idToken, remember }) }).catch(() => undefined);
       }
       const result = await api<{ user: SessionUser }>("/api/auth/me");
       setUser(result.user);

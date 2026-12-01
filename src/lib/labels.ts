@@ -23,6 +23,10 @@ export const EMPLOYMENT_LABELS: Record<EmploymentType, string> = {
   intern: "Intern",
 };
 
+export function leaveLabel(type: string) {
+  return LEAVE_LABELS[type as LeaveType] ?? type.replaceAll("-", " ");
+}
+
 export const LEAVE_LABELS: Record<LeaveType, string> = {
   casual: "Casual leave",
   sick: "Sick leave",
@@ -35,6 +39,7 @@ export const LEAVE_STATUS_LABELS: Record<LeaveStatus, string> = {
   approved: "Approved",
   rejected: "Rejected",
   cancelled: "Cancelled",
+  info_requested: "More information requested",
 };
 
 export const ATTENDANCE_LABELS: Record<AttendanceStatus, string> = {
@@ -54,11 +59,20 @@ export function homeForRole(role: UserRole) {
   return "/admin/dashboard";
 }
 
+export function safeInternalPath(next: string | null) {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\") || next.includes("://")) return null;
+  const path = next.split("?")[0]?.split("#")[0] ?? "";
+  if (!path.startsWith("/") || path.startsWith("//") || path.split("/").includes("..")) return null;
+  return next;
+}
+
 export function destinationForRole(role: UserRole, next: string | null) {
-  if (!next || !next.startsWith("/") || next.startsWith("//")) return homeForRole(role);
-  if (role === "employee") return next.startsWith("/employee") ? next : homeForRole(role);
-  if (role === "kiosk") return next.startsWith("/kiosk") ? next : homeForRole(role);
-  if (role === "hr_admin" && (next.startsWith("/admin/settings") || next.startsWith("/admin/users"))) return "/admin/dashboard";
-  if (next.startsWith("/admin")) return next;
+  const target = safeInternalPath(next);
+  if (!target) return homeForRole(role);
+  const path = target.split("?")[0] ?? target;
+  if (role === "employee") return path.startsWith("/employee") ? target : homeForRole(role);
+  if (role === "kiosk") return path.startsWith("/kiosk") ? target : homeForRole(role);
+  if (role === "hr_admin" && (path.startsWith("/admin/settings") || path.startsWith("/admin/users"))) return "/admin/dashboard";
+  if (path.startsWith("/admin")) return target;
   return homeForRole(role);
 }

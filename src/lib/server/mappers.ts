@@ -63,6 +63,8 @@ export function mapShift(id: string, data: Record<string, unknown>): Shift {
     graceMinutes: num(data.graceMinutes, 10),
     breakMinutes: num(data.breakMinutes),
     weeklyOff: nums(data.weeklyOff),
+    workingDays: nums(data.workingDays).length ? nums(data.workingDays) : [1, 2, 3, 4, 5, 6].filter((day) => !nums(data.weeklyOff).includes(day)),
+    overtimeEligible: data.overtimeEligible === true,
     active: data.active !== false,
     createdAt: iso(data.createdAt),
     updatedAt: iso(data.updatedAt),
@@ -121,6 +123,10 @@ export function mapBalance(employeeId: string, data: Record<string, unknown> | u
     sick: bucket("sick"),
     earned: bucket("earned"),
     unpaid: bucket("unpaid"),
+    extra: Object.fromEntries(Object.entries((data?.extra && typeof data.extra === "object" ? data.extra : {}) as Record<string, unknown>).map(([key, value]) => {
+      const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+      return [key, { allocated: num(record.allocated), used: num(record.used) }];
+    })),
     updatedAt: iso(data?.updatedAt),
   };
 }
@@ -133,11 +139,18 @@ export function mapLeave(id: string, data: Record<string, unknown>): LeaveApplic
     employeeName: str(data.employeeName),
     employeeCode: str(data.employeeCode),
     departmentId: str(data.departmentId),
-    type: str(data.type, "casual") as LeaveApplication["type"],
+    type: str(data.type, "casual"),
     startDate: str(data.startDate),
     endDate: str(data.endDate),
     days: num(data.days),
     halfDay: data.halfDay === true,
+    halfSession: data.halfSession === "first" || data.halfSession === "second" ? data.halfSession : "full",
+    deductsBalance: data.deductsBalance === true || (data.deductsBalance == null && str(data.type, "casual") !== "unpaid"),
+    history: Array.isArray(data.history) ? data.history.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const row = item as Record<string, unknown>;
+      return [{ action: str(row.action), byName: str(row.byName), note: str(row.note), at: str(row.at) }];
+    }) : [],
     reason: str(data.reason),
     attachmentName: str(data.attachmentName),
     status: str(data.status, "pending") as LeaveApplication["status"],
@@ -197,6 +210,7 @@ export function mapAttendance(id: string, data: Record<string, unknown>): Attend
     openSession: data.openSession === true,
     onWeeklyOff: data.onWeeklyOff === true,
     source: str(data.source, "kiosk") as AttendanceRecord["source"],
+    statusOverride: data.statusOverride === true,
     verification: {
       provider: str(verification.provider, "none"),
       identityMatched: typeof verification.identityMatched === "boolean" ? verification.identityMatched : null,

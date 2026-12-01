@@ -26,8 +26,9 @@ export default function EmployeeAttendancePage() {
     const needle = query.trim().toLowerCase();
     return (data?.items ?? []).filter((record) => !needle || `${record.date} ${record.status}`.includes(needle));
   }, [data, query]);
-  const visible = items.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
   const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pages - 1);
+  const visible = items.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
 
   async function download(formatName: "csv" | "pdf") {
     if (!range.from) { toast.error("Choose a month or a date range first."); return; }
@@ -70,7 +71,7 @@ export default function EmployeeAttendancePage() {
             </div>
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-line text-xs uppercase text-muted"><tr><th className="px-5 py-3">Date</th><th>Day</th><th>In</th><th>Out</th><th>Hours</th><th>Status</th><th className="px-5">Verification</th></tr></thead>
+                <thead className="border-b border-line text-xs uppercase text-muted"><tr><th className="px-5 py-3">Date</th><th>Day</th><th>In</th><th>Out</th><th>Hours</th><th>Late</th><th>Early</th><th>Status</th><th className="px-5">Verification</th></tr></thead>
                 <tbody>
                   {visible.map((record) => (
                     <tr key={record.id} className="border-b border-line/70">
@@ -79,6 +80,8 @@ export default function EmployeeAttendancePage() {
                       <td>{formatCompanyTime(record.checkInAt, data?.timezone || "Asia/Kolkata")}</td>
                       <td>{formatCompanyTime(record.checkOutAt, data?.timezone || "Asia/Kolkata")}</td>
                       <td>{formatMinutes(record.workMinutes)}</td>
+                      <td>{record.lateMinutes ? formatMinutes(record.lateMinutes) : "—"}</td>
+                      <td>{record.earlyMinutes ? formatMinutes(record.earlyMinutes) : "—"}</td>
                       <td><StatusBadge value={record.status} label={ATTENDANCE_LABELS[record.status]} /></td>
                       <td className="px-5">{verificationLabel(record)}</td>
                     </tr>
@@ -89,8 +92,8 @@ export default function EmployeeAttendancePage() {
             <div className="flex items-center justify-between px-4 py-3 text-sm">
               <span className="text-muted">{items.length} records</span>
               <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={page === 0} onClick={() => setPage((current) => current - 1)}>Previous</Button>
-                <Button size="sm" variant="secondary" disabled={page + 1 >= pages} onClick={() => setPage((current) => current + 1)}>Next</Button>
+                <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Next</Button>
               </div>
             </div>
           </>
@@ -108,6 +111,7 @@ function AttendanceCard({ record, timezone }: { record: AttendanceRecord; timezo
         <StatusBadge value={record.status} label={ATTENDANCE_LABELS[record.status]} />
       </div>
       <p className="text-muted">{formatCompanyTime(record.checkInAt, timezone)} – {formatCompanyTime(record.checkOutAt, timezone)} · {formatMinutes(record.workMinutes)}</p>
+      {record.lateMinutes || record.earlyMinutes ? <p className="text-xs text-muted">{record.lateMinutes ? `Late ${formatMinutes(record.lateMinutes)}` : ""}{record.lateMinutes && record.earlyMinutes ? " · " : ""}{record.earlyMinutes ? `Left early ${formatMinutes(record.earlyMinutes)}` : ""}</p> : null}
       <p className="text-xs text-muted">{verificationLabel(record)}</p>
     </div>
   );

@@ -2,14 +2,16 @@ import "server-only";
 import { randomBytes } from "crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase/admin";
-import { companyToday, companyYear } from "@/lib/time";
+import { monthsIntoLeaveYear, openingAllocation } from "@/lib/leave-balance";
+import { companyDateTime, companyToday, companyYear, leaveYear, scheduleIsDue } from "@/lib/time";
+import { listLeaveTypes, mapAssignment, shiftIdOn } from "@/lib/server/policies";
 import type { AnnouncementInput, DepartmentInput, DesignationInput, EmployeeInput, ProfileInput, ShiftInput } from "@/lib/validators";
 import type { Department, Designation, DirectoryUser, Employee, LeaveBalance, SessionUser, Shift, UserRole } from "@/types";
 import { syncClaims } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
 import { iso, mapAttendance, mapBalance, mapDepartment, mapDesignation, mapEmployee, mapLeave, mapShift } from "@/lib/server/mappers";
-import { notifyUser } from "@/lib/server/notify";
+import { createBulkNotifications, notifyRoles, notifyUser } from "@/lib/server/notify";
 import { getSettings } from "@/lib/server/settings";
 
 type OrgMaps = {
@@ -97,13 +99,18 @@ export async function getDirectory() {
 async function nextEmployeeCode(prefix: string) {
   const safe = prefix.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "EMP";
   const ref = adminDb().collection("counters").doc("employee");
-  const seq = await adminDb().runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const next = Number(snap.data()?.seq ?? 0) + 1;
-    tx.set(ref, { seq: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    return next;
-  });
-  return `${safe}-${String(seq).padStart(4, "0")}`;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const seq = await adminDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const next = Number(snap.data()?.seq ?? 0) + 1;
+      tx.set(ref, { seq: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      return next;
+    });
+    const code = `${safe}-${String(seq).padStart(4, "0")}`;
+    const taken = await adminDb().collection("employees").where("employeeCode", "==", code).limit(1).get();
+    if (taken.empty) return code;
+  }
+  throw new ApiError(409, "Could not assign a unique employee ID. Existing IDs were left unchanged.");
 }
 
 async function assertOrg(input: { departmentId?: string; designationId?: string; shiftId?: string }) {
@@ -112,17 +119,6 @@ async function assertOrg(input: { departmentId?: string; designationId?: string;
   if (input.designationId && !org.designations.get(input.designationId)?.active) throw new ApiError(400, "Choose an active designation.");
   if (input.shiftId && !org.shifts.get(input.shiftId)?.active) throw new ApiError(400, "Choose an active shift.");
   return org;
-}
-
-function balanceFor(policy: LeaveBalance["casual"] extends never ? never : { casual: number; sick: number; earned: number; unpaid: number }, year: number) {
-  return {
-    year,
-    casual: { allocated: policy.casual, used: 0 },
-    sick: { allocated: policy.sick, used: 0 },
-    earned: { allocated: policy.earned, used: 0 },
-    unpaid: { allocated: policy.unpaid, used: 0 },
-    updatedAt: FieldValue.serverTimestamp(),
-  };
 }
 
 export async function listEmployees(url: URL) {
@@ -208,6 +204,19 @@ export async function getEmployeeBundle(actor: SessionUser, id: string) {
 
 export async function createEmployee(actor: SessionUser, input: EmployeeInput) {
   const org = await assertOrg(input);
+  try {
+    await adminAuth().getUserByEmail(input.email);
+    throw new ApiError(409, "A login with this email already exists. Open that employee instead of creating another.");
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code: string }).code) : "";
+    if (!code.includes("user-not-found")) throw error;
+  }
+  const [byEmail, byOfficial] = await Promise.all([
+    adminDb().collection("employees").where("email", "==", input.email).limit(1).get(),
+    adminDb().collection("employees").where("officialEmail", "==", input.email).limit(1).get(),
+  ]);
+  if (!byEmail.empty || !byOfficial.empty) throw new ApiError(409, "An employee with this email already exists. Open that record instead of creating another.");
   const shift = org.shifts.get(input.shiftId);
   const settings = await getSettings();
   const employeeCode = await nextEmployeeCode(settings.employeeIdPrefix);
@@ -255,14 +264,41 @@ export async function createEmployee(actor: SessionUser, input: EmployeeInput) {
       }),
       createdAt: FieldValue.serverTimestamp(),
     });
-    batch.set(adminDb().collection("leaveBalances").doc(ref.id), balanceFor(settings.leavePolicy, companyYear(settings.timezone)));
+    const types = await listLeaveTypes();
+    const months = monthsIntoLeaveYear(companyToday(settings.timezone), settings.leaveYearStart);
+    const grant = (code: "casual" | "sick" | "earned" | "unpaid") => {
+      const type = types.find((item) => item.code === code);
+      if (!type) return settings.leavePolicy[code];
+      return openingAllocation({ annualAllowance: type.annualAllowance, accrual: type.accrual, carryForwardLimit: type.carryForwardLimit, unused: 0, monthsIntoYear: months });
+    };
+    batch.set(adminDb().collection("leaveBalances").doc(ref.id), {
+      year: leaveYear(settings.timezone, settings.leaveYearStart),
+      casual: { allocated: grant("casual"), used: 0 },
+      sick: { allocated: grant("sick"), used: 0 },
+      earned: { allocated: grant("earned"), used: 0 },
+      unpaid: { allocated: grant("unpaid"), used: 0 },
+      updatedAt: FieldValue.serverTimestamp(),
+    });
     await batch.commit();
   } catch (error) {
     await adminAuth().deleteUser(authUser.uid).catch(() => undefined);
     throw error;
   }
   await syncClaims(authUser.uid, "employee", ref.id);
-  await audit(actor, { action: "employee.create", entity: "employees", entityId: ref.id, summary: `Added ${input.fullName} (${employeeCode}).` });
+  await audit(actor, {
+    action: "employee.create",
+    entity: "employees",
+    entityId: ref.id,
+    summary: `Added ${input.fullName} (${employeeCode}).`,
+    after: { employeeCode, status: input.status ?? "active", departmentId: input.departmentId, designationId: input.designationId },
+  });
+  await notifyRoles(["super_admin", "hr_admin"], {
+    title: "Employee added",
+    body: `${input.fullName} (${employeeCode}) is in the directory.`,
+    type: "employee",
+    href: `/admin/employees/${ref.id}`,
+    dedupeKey: `employee:${ref.id}`,
+  }).catch(() => undefined);
   await audit(actor, { action: "user.create", entity: "users", entityId: authUser.uid, summary: `Created the employee login for ${input.fullName}.` });
   const snap = await ref.get();
   return { employee: enrich(mapEmployee(ref.id, snap.data() ?? {}), org), temporaryPassword: password };
@@ -313,7 +349,20 @@ export async function updateEmployee(actor: SessionUser, id: string, input: Part
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
   }
-  await audit(actor, { action: "employee.update", entity: "employees", entityId: id, summary: `Updated ${nextName}.` });
+  await audit(actor, {
+    action: "employee.update",
+    entity: "employees",
+    entityId: id,
+    summary: `Updated ${nextName}.`,
+    before: { fullName: current.fullName, status: current.status, departmentId: current.departmentId, designationId: current.designationId, shiftId: current.shiftId },
+    after: {
+      fullName: nextName,
+      status: nextStatus,
+      departmentId: input.departmentId ?? current.departmentId,
+      designationId: input.designationId ?? current.designationId,
+      shiftId: input.shiftId ?? current.shiftId,
+    },
+  });
   if (input.status && input.status !== current.status && current.authUid) {
     if (input.status !== "active") {
       await audit(actor, { action: "user.deactivate", entity: "users", entityId: current.authUid, summary: `Deactivated the login for ${nextName}.` });
@@ -375,22 +424,69 @@ export async function updateOwnProfile(actor: SessionUser, input: ProfileInput) 
 }
 
 async function guardUnused(collection: "departments" | "designations" | "shifts", field: string, id: string, label: string) {
-  const used = await adminDb().collection("employees").where(field, "==", id).limit(1).get();
-  if (!used.empty) throw new ApiError(409, `Reassign employees before deleting this ${label}.`);
+  const checks = [
+    adminDb().collection("employees").where(field, "==", id).limit(1).get(),
+    collection === "departments" ? adminDb().collection("attendance").where("departmentId", "==", id).limit(1).get() : Promise.resolve(null),
+    collection === "departments" ? adminDb().collection("leaveApplications").where("departmentId", "==", id).limit(1).get() : Promise.resolve(null),
+    collection === "departments" ? adminDb().collection("announcements").where("departmentId", "==", id).limit(1).get() : Promise.resolve(null),
+  ];
+  const [employees, attendance, leave, announcements] = await Promise.all(checks);
+  if ((employees && !employees.empty) || (attendance && !attendance.empty) || (leave && !leave.empty) || (announcements && !announcements.empty)) {
+    throw new ApiError(409, `This ${label} is already used. Mark it inactive instead of deleting it.`);
+  }
+}
+
+async function assertUniqueDepartment(code: string, name: string, exceptId = "") {
+  const snap = await adminDb().collection("departments").get();
+  const codeKey = code.trim().toLowerCase();
+  const nameKey = name.trim().toLowerCase();
+  if (snap.docs.some((doc) => doc.id !== exceptId && String(doc.data().code ?? "").trim().toLowerCase() === codeKey)) {
+    throw new ApiError(409, "A department already uses that code.");
+  }
+  if (snap.docs.some((doc) => doc.id !== exceptId && String(doc.data().name ?? "").trim().toLowerCase() === nameKey)) {
+    throw new ApiError(409, "A department with that name already exists.");
+  }
+}
+
+async function assertDesignation(input: { name?: string; departmentId?: string }, exceptId = "") {
+  if (input.departmentId) {
+    const department = await adminDb().collection("departments").doc(input.departmentId).get();
+    if (!department.exists) throw new ApiError(400, "Choose a department for this designation.");
+  }
+  if (!input.name) return;
+  const snap = await adminDb().collection("designations").get();
+  const nameKey = input.name.trim().toLowerCase();
+  const departmentId = input.departmentId ?? "";
+  const taken = snap.docs.some((doc) => doc.id !== exceptId && String(doc.data().name ?? "").trim().toLowerCase() === nameKey && String(doc.data().departmentId ?? "") === departmentId);
+  if (taken) throw new ApiError(409, "A designation with that name already exists for this department.");
 }
 
 export async function createDepartment(actor: SessionUser, input: DepartmentInput) {
+  const code = input.code.trim().toUpperCase();
+  await assertUniqueDepartment(code, input.name);
   const ref = adminDb().collection("departments").doc();
-  await ref.set({ ...input, description: input.description ?? "", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  await ref.set({ ...input, code, description: input.description ?? "", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   await audit(actor, { action: "department.create", entity: "departments", entityId: ref.id, summary: `Created department ${input.name}.` });
-  return mapDepartment(ref.id, { ...input });
+  return mapDepartment(ref.id, { ...input, code });
 }
 
 export async function updateDepartment(actor: SessionUser, id: string, input: Partial<DepartmentInput>) {
   const ref = adminDb().collection("departments").doc(id);
-  if (!(await ref.get()).exists) throw new ApiError(404, "Department was not found.");
-  await ref.set({ ...input, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  await audit(actor, { action: "department.update", entity: "departments", entityId: id, summary: "Updated a department." });
+  const current = await ref.get();
+  if (!current.exists) throw new ApiError(404, "Department was not found.");
+  const code = input.code ? input.code.trim().toUpperCase() : String(current.data()?.code ?? "");
+  const name = input.name ?? String(current.data()?.name ?? "");
+  await assertUniqueDepartment(code, name, id);
+  await ref.set({ ...input, ...(input.code ? { code } : {}), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  const previous = current.data() ?? {};
+  await audit(actor, {
+    action: "department.update",
+    entity: "departments",
+    entityId: id,
+    summary: "Updated a department.",
+    before: { name: String(previous.name ?? ""), code: String(previous.code ?? ""), active: previous.active !== false },
+    after: { name, code, active: input.active ?? previous.active !== false },
+  });
   const snap = await ref.get();
   return mapDepartment(id, snap.data() ?? {});
 }
@@ -402,6 +498,7 @@ export async function deleteDepartment(actor: SessionUser, id: string) {
 }
 
 export async function createDesignation(actor: SessionUser, input: DesignationInput) {
+  await assertDesignation(input);
   const ref = adminDb().collection("designations").doc();
   await ref.set({ ...input, level: input.level ?? "", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   await audit(actor, { action: "designation.create", entity: "designations", entityId: ref.id, summary: `Created designation ${input.name}.` });
@@ -410,9 +507,21 @@ export async function createDesignation(actor: SessionUser, input: DesignationIn
 
 export async function updateDesignation(actor: SessionUser, id: string, input: Partial<DesignationInput>) {
   const ref = adminDb().collection("designations").doc(id);
-  if (!(await ref.get()).exists) throw new ApiError(404, "Designation was not found.");
+  const current = await ref.get();
+  if (!current.exists) throw new ApiError(404, "Designation was not found.");
+  const previous = current.data() ?? {};
+  const name = input.name ?? String(previous.name ?? "");
+  const departmentId = input.departmentId ?? String(previous.departmentId ?? "");
+  await assertDesignation({ name, departmentId }, id);
   await ref.set({ ...input, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  await audit(actor, { action: "designation.update", entity: "designations", entityId: id, summary: "Updated a designation." });
+  await audit(actor, {
+    action: "designation.update",
+    entity: "designations",
+    entityId: id,
+    summary: "Updated a designation.",
+    before: { name: String(previous.name ?? ""), departmentId: String(previous.departmentId ?? ""), active: previous.active !== false },
+    after: { name, departmentId, active: input.active ?? previous.active !== false },
+  });
   const snap = await ref.get();
   return mapDesignation(id, snap.data() ?? {});
 }
@@ -423,17 +532,25 @@ export async function deleteDesignation(actor: SessionUser, id: string) {
   await audit(actor, { action: "designation.delete", entity: "designations", entityId: id, summary: "Deleted a designation." });
 }
 
+async function assertUniqueShiftCode(code: string, exceptId = "") {
+  const snap = await adminDb().collection("shifts").get();
+  const taken = snap.docs.some((doc) => doc.id !== exceptId && String(doc.data().code ?? "").trim().toLowerCase() === code.trim().toLowerCase());
+  if (taken) throw new ApiError(409, "A shift with this code already exists.");
+}
+
 export async function createShift(actor: SessionUser, input: ShiftInput) {
+  await assertUniqueShiftCode(input.code);
   const ref = adminDb().collection("shifts").doc();
-  await ref.set({ ...input, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+  await ref.set({ ...input, code: input.code.trim(), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
   await audit(actor, { action: "shift.create", entity: "shifts", entityId: ref.id, summary: `Created shift ${input.name}.` });
-  return mapShift(ref.id, { ...input });
+  return mapShift(ref.id, { ...input, code: input.code.trim() });
 }
 
 export async function updateShift(actor: SessionUser, id: string, input: Partial<ShiftInput>) {
   const ref = adminDb().collection("shifts").doc(id);
   if (!(await ref.get()).exists) throw new ApiError(404, "Shift was not found.");
-  await ref.set({ ...input, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  if (input.code) await assertUniqueShiftCode(input.code, id);
+  await ref.set({ ...input, ...(input.code ? { code: input.code.trim() } : {}), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   await audit(actor, { action: "shift.update", entity: "shifts", entityId: id, summary: "Updated a shift." });
   const snap = await ref.get();
   return mapShift(id, snap.data() ?? {});
@@ -441,22 +558,99 @@ export async function updateShift(actor: SessionUser, id: string, input: Partial
 
 export async function deleteShift(actor: SessionUser, id: string) {
   await guardUnused("shifts", "shiftId", id, "shift");
+  const [attendance, assignments] = await Promise.all([
+    adminDb().collection("attendance").where("shiftId", "==", id).limit(1).get(),
+    adminDb().collection("shiftAssignments").where("shiftId", "==", id).limit(1).get(),
+  ]);
+  if (!attendance.empty || !assignments.empty) throw new ApiError(409, "This shift is already used on attendance or a scheduled change. Deactivate it instead of deleting it.");
   await adminDb().collection("shifts").doc(id).delete();
   await audit(actor, { action: "shift.delete", entity: "shifts", entityId: id, summary: "Deleted a shift." });
 }
 
-export async function assignShift(actor: SessionUser, id: string, employeeIds: string[]) {
-  const shiftSnap = await adminDb().collection("shifts").doc(id).get();
+export async function shiftOverview() {
+  const settings = await getSettings();
+  const today = companyToday(settings.timezone);
+  const [employeesSnap, assignmentSnap, shiftSnap] = await Promise.all([
+    adminDb().collection("employees").get(),
+    adminDb().collection("shiftAssignments").get(),
+    adminDb().collection("shifts").get(),
+  ]);
+  const assignments = assignmentSnap.docs.map((doc) => mapAssignment(doc.id, doc.data()));
+  const shifts = shiftSnap.docs.map((doc) => mapShift(doc.id, doc.data()));
+  const people = employeesSnap.docs.map((doc) => mapEmployee(doc.id, doc.data())).filter((employee) => employee.status !== "terminated");
+  const activeShifts = new Set(shifts.filter((shift) => shift.active).map((shift) => shift.id));
+  const counts = new Map<string, number>();
+  let unassigned = 0;
+  people.filter((employee) => employee.status === "active").forEach((employee) => {
+    const shiftId = shiftIdOn(assignments, employee.id, today, employee.shiftId);
+    if (!activeShifts.has(shiftId)) unassigned += 1;
+    else counts.set(shiftId, (counts.get(shiftId) ?? 0) + 1);
+  });
+  const names = new Map(people.map((employee) => [employee.id, employee.fullName]));
+  const shiftNames = new Map(shifts.map((shift) => [shift.id, shift.name]));
+  const upcoming = assignments
+    .filter((item) => item.effectiveDate > today)
+    .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate))
+    .slice(0, 8)
+    .map((item) => ({ employeeName: names.get(item.employeeId) ?? "Employee", shiftName: shiftNames.get(item.shiftId) ?? "Shift", effectiveDate: item.effectiveDate }));
+  return { counts: Object.fromEntries(counts), unassigned, upcoming };
+}
+
+export async function assignShift(actor: SessionUser, id: string, input: { employeeIds: string[]; departmentId: string; effectiveDate: string }) {
+  const db = adminDb();
+  const shiftSnap = await db.collection("shifts").doc(id).get();
   if (!shiftSnap.exists) throw new ApiError(404, "Shift was not found.");
-  const batch = adminDb().batch();
-  employeeIds.forEach((employeeId) => {
-    batch.set(adminDb().collection("employees").doc(employeeId), {
+  if (shiftSnap.data()?.active === false) throw new ApiError(409, "Activate this shift before assigning people to it.");
+  const settings = await getSettings();
+  const effectiveDate = input.effectiveDate || companyToday(settings.timezone);
+  const fromDepartment = input.departmentId
+    ? (await db.collection("employees").where("departmentId", "==", input.departmentId).get()).docs.map((doc) => doc.id)
+    : [];
+  const selected = [...new Set([...input.employeeIds, ...fromDepartment])];
+  if (!selected.length) throw new ApiError(400, "Select at least one employee or a department.");
+  const existing = [];
+  for (let index = 0; index < selected.length; index += 100) {
+    const refs = selected.slice(index, index + 100).map((employeeId) => db.collection("employees").doc(employeeId));
+    existing.push(...await db.getAll(...refs));
+  }
+  if (existing.some((doc) => !doc.exists)) throw new ApiError(400, "One of the selected people was not found.");
+  const prior = await db.collection("shiftAssignments").where("effectiveDate", "==", effectiveDate).get();
+  const clash = prior.docs.some((doc) => selected.includes(String(doc.data().employeeId ?? "")));
+  if (clash) throw new ApiError(409, "One of these people already has a shift change on that date.");
+  const batch = db.batch();
+  existing.forEach((doc) => {
+    const assignment = db.collection("shiftAssignments").doc();
+    batch.set(assignment, {
+      employeeId: doc.id,
       shiftId: id,
-      updatedAt: FieldValue.serverTimestamp(),
-    }, { merge: true });
+      previousShiftId: String(doc.data()?.shiftId ?? ""),
+      effectiveDate,
+      assignedBy: actor.uid,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    if (effectiveDate <= companyToday(settings.timezone)) {
+      batch.set(doc.ref, { shiftId: id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
   });
   await batch.commit();
-  await audit(actor, { action: "shift.assign", entity: "shifts", entityId: id, summary: `Assigned ${employeeIds.length} employee(s) to ${shiftSnap.data()?.name}.` });
+  await Promise.all(existing.map(async (doc) => {
+    const authUid = String(doc.data()?.authUid ?? "");
+    if (!authUid) return;
+    await notifyUser(authUid, {
+      title: "Shift updated",
+      body: `Your shift changes to ${String(shiftSnap.data()?.name ?? "a new shift")} on ${effectiveDate}.`,
+      type: "shift",
+      href: "/employee/shifts",
+      dedupeKey: `shift:${doc.id}:${effectiveDate}`,
+    }).catch(() => undefined);
+  }));
+  await audit(actor, {
+    action: "shift.assign",
+    entity: "shifts",
+    entityId: id,
+    summary: `Assigned ${selected.length} employee(s) to ${shiftSnap.data()?.name} from ${effectiveDate}.`,
+    after: { effectiveDate, assigned: selected.length },
+  });
 }
 
 export async function listUsers(): Promise<DirectoryUser[]> {
@@ -481,6 +675,29 @@ export async function listUsers(): Promise<DirectoryUser[]> {
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
+async function employeeDepartment(uid: string, employeeId: string) {
+  const employee = await adminDb().collection("employees").doc(employeeId).get();
+  if (!employee.exists) throw new ApiError(400, "That employee profile does not exist.");
+  const owner = String(employee.data()?.authUid ?? "");
+  if (owner && owner !== uid) throw new ApiError(409, "That employee profile is already linked to another account.");
+  return String(employee.data()?.departmentId ?? "");
+}
+
+async function applyEmployeeLink(uid: string, previousEmployeeId: string | null, nextEmployeeId: string | null) {
+  if (previousEmployeeId && previousEmployeeId !== nextEmployeeId) {
+    const previous = await adminDb().collection("employees").doc(previousEmployeeId).get();
+    if (previous.exists && String(previous.data()?.authUid ?? "") === uid) {
+      await previous.ref.set({ authUid: "", updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+  }
+  if (nextEmployeeId) {
+    await adminDb().collection("employees").doc(nextEmployeeId).set({
+      authUid: uid,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  }
+}
+
 export async function updateUser(actor: SessionUser, uid: string, input: {
   role?: UserRole;
   active?: boolean;
@@ -497,38 +714,59 @@ export async function updateUser(actor: SessionUser, uid: string, input: {
   if (!snap.exists) throw new ApiError(404, "User was not found.");
   const current = snap.data() ?? {};
   const currentRole = current.role as UserRole;
+  const previousEmployeeId = current.employeeId ? String(current.employeeId) : null;
+  const nextRole = input.role ?? currentRole;
+  const touchesAccess = input.role != null || input.employeeId !== undefined;
+  let nextEmployeeId = previousEmployeeId;
   let departmentId = current.departmentId ? String(current.departmentId) : "";
-  if (input.role === "employee") {
-    if (!input.employeeId) throw new ApiError(400, "Link an employee profile before assigning the employee role.");
-    const employee = await adminDb().collection("employees").doc(input.employeeId).get();
-    if (!employee.exists) throw new ApiError(400, "That employee profile does not exist.");
-    departmentId = String(employee.data()?.departmentId ?? "");
+  if (touchesAccess) {
+    nextEmployeeId = nextRole === "employee" ? (input.employeeId ?? previousEmployeeId) : null;
+    if (nextRole === "employee" && !nextEmployeeId) {
+      throw new ApiError(400, "Link an employee profile before assigning the employee role.");
+    }
+    departmentId = nextEmployeeId ? await employeeDepartment(uid, nextEmployeeId) : "";
   }
   if (currentRole === "super_admin" && (input.role && input.role !== "super_admin" || input.active === false)) {
     const admins = await adminDb().collection("users").where("role", "==", "super_admin").get();
     const activeAdmins = admins.docs.filter((doc) => doc.id !== uid && doc.data().active !== false && doc.data().isActive !== false);
     if (activeAdmins.length === 0) throw new ApiError(409, "Keep at least one active super administrator.");
   }
-  const nextRole = input.role ?? currentRole;
+  if (touchesAccess) await applyEmployeeLink(uid, previousEmployeeId, nextRole === "employee" ? nextEmployeeId : null);
   const nextName = input.displayName || String(current.fullName || current.displayName || "");
+  const claimsEmployeeId = nextRole === "employee" ? nextEmployeeId : touchesAccess ? null : previousEmployeeId;
   await ref.set({
     ...(input.role ? { role: input.role } : {}),
     ...(input.active != null ? { active: input.active, isActive: input.active } : {}),
     ...(input.displayName ? { displayName: input.displayName, fullName: input.displayName } : {}),
-    ...(input.employeeId !== undefined ? { employeeId: input.employeeId, departmentId } : {}),
+    ...(touchesAccess ? { employeeId: claimsEmployeeId, departmentId } : {}),
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
   if (input.active != null) {
     await adminAuth().updateUser(uid, { disabled: !input.active });
     if (!input.active) await adminAuth().revokeRefreshTokens(uid);
   }
-  await syncClaims(uid, nextRole, input.employeeId !== undefined ? input.employeeId : (current.employeeId ? String(current.employeeId) : null));
+  await syncClaims(uid, nextRole, claimsEmployeeId);
   if (input.role && input.role !== currentRole) {
-    await audit(actor, { action: "user.role", entity: "users", entityId: uid, summary: `Changed ${current.email ?? uid} from ${currentRole} to ${input.role}.` });
+    await audit(actor, {
+      action: "user.role",
+      entity: "users",
+      entityId: uid,
+      summary: `Changed ${current.email ?? uid} from ${currentRole} to ${input.role}.`,
+      before: { role: currentRole },
+      after: { role: input.role },
+    });
+  }
+  if (touchesAccess && nextEmployeeId !== previousEmployeeId) {
+    await audit(actor, {
+      action: "user.link",
+      entity: "users",
+      entityId: uid,
+      summary: nextEmployeeId ? `Linked ${current.email ?? uid} to employee ${nextEmployeeId}.` : `Removed the employee link from ${current.email ?? uid}.`,
+    });
   }
   if (input.active === false) {
     await audit(actor, { action: "user.deactivate", entity: "users", entityId: uid, summary: `Deactivated ${current.email ?? nextName}.` });
-  } else if (input.active === true && current.active === false) {
+  } else if (input.active === true && (current.active === false || current.isActive === false)) {
     await audit(actor, { action: "user.reactivate", entity: "users", entityId: uid, summary: `Reactivated ${current.email ?? nextName}.` });
   }
 }
@@ -575,60 +813,143 @@ export async function createStaffAccount(actor: SessionUser, input: { fullName: 
   return { uid: authUser.uid, temporaryPassword: password };
 }
 
+function mapAnnouncement(id: string, data: Record<string, unknown>) {
+  const status = data.status === "draft" || data.status === "scheduled" || data.status === "archived" || data.status === "published"
+    ? data.status
+    : data.active === false ? "archived" : "published";
+  const audience = data.audience === "department" || data.audience === "employees" ? data.audience : "all";
+  return {
+    id,
+    title: String(data.title ?? ""),
+    body: String(data.body ?? ""),
+    audience,
+    departmentId: String(data.departmentId ?? ""),
+    employeeIds: Array.isArray(data.employeeIds) ? data.employeeIds.map(String) : [],
+    category: String(data.category ?? "general"),
+    priority: (data.priority === "high" || data.priority === "low" ? data.priority : "normal") as "low" | "normal" | "high",
+    status,
+    publishAt: String(data.publishAt ?? ""),
+    expiresAt: String(data.expiresAt ?? ""),
+    pinned: data.pinned === true,
+    active: data.active !== false && status === "published",
+    authorId: String(data.authorId ?? ""),
+    authorName: String(data.authorName ?? ""),
+    coverPath: String(data.coverPath ?? ""),
+    attachmentPath: String(data.attachmentPath ?? ""),
+    attachmentName: String(data.attachmentName ?? ""),
+    createdAt: iso(data.createdAt),
+    updatedAt: iso(data.updatedAt),
+  };
+}
+
+async function audienceUserIds(input: { audience: string; departmentId?: string; employeeIds?: string[] }) {
+  const employees = await adminDb().collection("employees").where("status", "==", "active").get();
+  return employees.docs.flatMap((doc) => {
+    const data = doc.data();
+    const authUid = String(data.authUid ?? "");
+    if (!authUid) return [];
+    if (input.audience === "department" && data.departmentId !== input.departmentId) return [];
+    if (input.audience === "employees" && !input.employeeIds?.includes(doc.id)) return [];
+    return [authUid];
+  });
+}
+
+export async function publishDueAnnouncements() {
+  const snap = await adminDb().collection("announcements").where("status", "==", "scheduled").get();
+  const settings = await getSettings();
+  const stamp = companyDateTime(settings.timezone);
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    if (!scheduleIsDue(String(data.publishAt ?? ""), stamp) || data.notified === true) continue;
+    await createBulkNotifications(await audienceUserIds({ audience: String(data.audience ?? "all"), departmentId: String(data.departmentId ?? ""), employeeIds: Array.isArray(data.employeeIds) ? data.employeeIds.map(String) : [] }), {
+      title: String(data.title ?? "Announcement"),
+      body: String(data.body ?? "").slice(0, 180),
+      type: "announcement",
+      href: `/employee/announcements/${doc.id}`,
+      dedupeKey: `announcement:${doc.id}`,
+    });
+    await doc.ref.set({ status: "published", active: true, notified: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+}
+
 export async function listAnnouncements(activeOnly: boolean) {
+  await publishDueAnnouncements();
+  const settings = await getSettings();
+  const today = companyToday(settings.timezone);
   const snap = await adminDb().collection("announcements").get();
   return snap.docs
-    .map((doc) => {
-      const data = doc.data();
-      return {
-        id: doc.id,
-        title: String(data.title ?? ""),
-        body: String(data.body ?? ""),
-        audience: (data.audience === "department" ? "department" : "all") as "all" | "department",
-        departmentId: String(data.departmentId ?? ""),
-        pinned: data.pinned === true,
-        active: data.active !== false,
-        authorId: String(data.authorId ?? ""),
-        authorName: String(data.authorName ?? ""),
-        createdAt: iso(data.createdAt),
-        updatedAt: iso(data.updatedAt),
-      };
+    .map((doc) => mapAnnouncement(doc.id, doc.data()))
+    .filter((item) => {
+      if (!activeOnly) return true;
+      if (item.status !== "published") return false;
+      return !item.expiresAt || item.expiresAt >= today;
     })
-    .filter((item) => (activeOnly ? item.active : true))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(b.priority === "high") - Number(a.priority === "high") || (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+}
+
+export function announcementForEmployee(item: { audience: string; departmentId: string; employeeIds: string[] }, departmentId: string, employeeId: string) {
+  if (item.audience === "department") return item.departmentId === departmentId;
+  if (item.audience === "employees") return item.employeeIds.includes(employeeId);
+  return true;
 }
 
 export async function createAnnouncement(actor: SessionUser, input: AnnouncementInput) {
   const ref = adminDb().collection("announcements").doc();
+  const published = input.status === "published";
   await ref.set({
     ...input,
     departmentId: input.departmentId ?? "",
-    active: true,
+    employeeIds: input.employeeIds ?? [],
+    active: published,
+    notified: published,
     authorId: actor.uid,
     authorName: actor.displayName,
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
   });
-  const employees = await adminDb().collection("employees").where("status", "==", "active").get();
-  await Promise.all(employees.docs.map(async (doc) => {
-    const data = doc.data();
-    if (input.audience === "department" && data.departmentId !== input.departmentId) return;
-    await notifyUser(data.authUid ? String(data.authUid) : null, {
+  if (published) {
+    await createBulkNotifications(await audienceUserIds(input), {
       title: input.title,
       body: input.body.slice(0, 180),
       type: "announcement",
-      href: "/employee/notifications",
+      href: `/employee/announcements/${ref.id}`,
+      dedupeKey: `announcement:${ref.id}`,
     });
-  }));
-  await audit(actor, { action: "announcement.create", entity: "announcements", entityId: ref.id, summary: `Published “${input.title}”.` });
+  }
+  await audit(actor, { action: published ? "announcement.publish" : "announcement.create", entity: "announcements", entityId: ref.id, summary: `${published ? "Published" : "Saved"} “${input.title}”.` });
   return { id: ref.id };
 }
 
-export async function updateAnnouncement(actor: SessionUser, id: string, input: Partial<AnnouncementInput> & { active?: boolean }) {
+export async function updateAnnouncement(actor: SessionUser, id: string, input: Partial<Omit<AnnouncementInput, "status">> & { active?: boolean; status?: "draft" | "scheduled" | "published" | "archived" }) {
   const ref = adminDb().collection("announcements").doc(id);
-  if (!(await ref.get()).exists) throw new ApiError(404, "Announcement was not found.");
-  await ref.set({ ...input, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  await audit(actor, { action: "announcement.update", entity: "announcements", entityId: id, summary: "Updated an announcement." });
+  const snap = await ref.get();
+  if (!snap.exists) throw new ApiError(404, "Announcement was not found.");
+  const nextStatus = input.status ?? (input.active === false ? "archived" : input.active === true ? "published" : undefined);
+  await ref.set({
+    ...input,
+    ...(nextStatus ? { status: nextStatus, active: nextStatus === "published" } : {}),
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  const saved = (await ref.get()).data() ?? {};
+  if (nextStatus === "published" && saved.notified !== true) {
+    await ref.set({ notified: true }, { merge: true });
+    await createBulkNotifications(await audienceUserIds({ audience: String(saved.audience ?? "all"), departmentId: String(saved.departmentId ?? ""), employeeIds: Array.isArray(saved.employeeIds) ? saved.employeeIds.map(String) : [] }), {
+      title: String(saved.title ?? "Announcement"),
+      body: String(saved.body ?? "").slice(0, 180),
+      type: "announcement",
+      href: `/employee/announcements/${id}`,
+      dedupeKey: `announcement:${id}`,
+    });
+  }
+  await audit(actor, { action: "announcement.update", entity: "announcements", entityId: id, summary: `Updated “${String(saved.title ?? id)}”.` });
+}
+
+export async function deleteAnnouncement(actor: SessionUser, id: string) {
+  const ref = adminDb().collection("announcements").doc(id);
+  const snap = await ref.get();
+  if (!snap.exists) throw new ApiError(404, "Announcement was not found.");
+  await ref.delete();
+  await audit(actor, { action: "announcement.delete", entity: "announcements", entityId: id, summary: `Deleted “${String(snap.data()?.title ?? id)}”.` });
 }
 
 export function emptyBalance(employeeId: string, year: number): LeaveBalance {

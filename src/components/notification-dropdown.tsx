@@ -1,21 +1,55 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { collection, limit, onSnapshot, orderBy, query, where } from "firebase/firestore";
 import { Bell } from "lucide-react";
 import { toast } from "sonner";
+import { useAuth } from "@/components/auth-provider";
 import { api, patchJson } from "@/lib/api";
+import { firebaseDb, isFirebaseConfigured } from "@/lib/firebase/client";
 import { cn } from "@/lib/utils";
 import type { AppNotification } from "@/types";
 
 export function NotificationDropdown() {
   const router = useRouter();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
   const [notes, setNotes] = useState<{ items: AppNotification[]; unread: number }>({ items: [], unread: 0 });
 
   useEffect(() => {
-    api<{ items: AppNotification[]; unread: number }>("/api/notifications").then(setNotes).catch(() => undefined);
-  }, []);
+    if (!user || !isFirebaseConfigured()) {
+      api<{ items: AppNotification[]; unread: number }>("/api/notifications").then(setNotes).catch(() => undefined);
+      return;
+    }
+    const rows = query(collection(firebaseDb(), "notifications"), where("userId", "==", user.uid), orderBy("createdAt", "desc"), limit(30));
+    const unsubscribe = onSnapshot(rows, (snap) => {
+      const items = snap.docs.map((doc) => {
+        const data = doc.data();
+        const created = data.createdAt && typeof data.createdAt.toDate === "function" ? data.createdAt.toDate().toISOString() : null;
+        return { id: doc.id, userId: user.uid, title: String(data.title ?? ""), body: String(data.body ?? ""), type: String(data.type ?? ""), href: String(data.href ?? ""), read: data.read === true, createdAt: created };
+      });
+      setNotes((current) => ({ items, unread: Math.max(current.unread, items.filter((item) => !item.read).length) }));
+      api<{ unread: number }>("/api/notifications").then((data) => setNotes((current) => ({ ...current, unread: data.unread }))).catch(() => undefined);
+    }, () => {
+      api<{ items: AppNotification[]; unread: number }>("/api/notifications").then(setNotes).catch(() => undefined);
+    });
+    return () => unsubscribe();
+  }, [user]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const onPointer = (event: MouseEvent) => { if (!panel.current?.contains(event.target as Node)) setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+    };
+  }, [open]);
 
   async function mark(id?: string) {
     const next = await patchJson<{ items: AppNotification[]; unread: number }>("/api/notifications", id ? { ids: [id] } : { all: true });
@@ -23,16 +57,19 @@ export function NotificationDropdown() {
   }
 
   return (
-    <div className="relative">
-      <button className="relative rounded-xl border border-line bg-card p-2" aria-label="Notifications" onClick={() => setOpen((value) => !value)}>
+    <div className="relative" ref={panel}>
+      <button className="relative grid h-10 w-10 place-items-center rounded-xl border border-line bg-card" aria-label="Notifications" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <Bell className="h-4 w-4" />
         {notes.unread ? <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] text-white">{notes.unread}</span> : null}
       </button>
       {open ? (
-        <div className="absolute right-0 z-40 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-card shadow-xl">
+        <div className="absolute right-0 z-40 mt-2 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-line bg-card shadow-xl">
           <div className="flex items-center justify-between border-b border-line px-3 py-2">
             <p className="text-sm font-medium">Notifications</p>
-            <button className="text-xs font-medium text-brand" onClick={() => mark().catch((error) => toast.error(error.message))}>Mark all read</button>
+            <div className="flex gap-3">
+              <Link href={user?.role === "employee" ? "/employee/notifications" : "/admin/notifications"} className="text-xs font-medium text-brand" onClick={() => setOpen(false)}>View all</Link>
+              <button className="text-xs font-medium text-brand" onClick={() => mark().catch((error) => toast.error(error.message))}>Mark all read</button>
+            </div>
           </div>
           <div className="max-h-80 overflow-auto">
             {notes.items.length === 0 ? <p className="px-3 py-6 text-sm text-muted">You are all caught up.</p> : notes.items.map((note) => (

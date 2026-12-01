@@ -5,8 +5,8 @@ import { dashboardSummary } from "@/lib/server/insights";
 
 export async function GET(request: Request) {
   return withApi(async () => {
-    await requireUser(HR_ROLES);
-    const date = new URL(request.url).searchParams.get("date");
-    return Response.json(await dashboardSummary(date));
+    const actor = await requireUser(HR_ROLES);
+    const url = new URL(request.url);
+    return Response.json(await dashboardSummary(actor, url.searchParams.get("date"), url.searchParams.get("departmentId") || ""));
   });
 }

@@ -16,6 +16,12 @@ service cloud.firestore {
     function isEmployee() {
       return signedIn() && userDoc().role == "employee" && userDoc().isActive != false && userDoc().active != false;
     }
+    function announcementPublished() {
+      return resource.data.status == "published" || (resource.data.status == null && resource.data.active != false);
+    }
+    function employeeDepartment() {
+      return get(/databases/$(database)/documents/employees/$(userDoc().employeeId)).data.departmentId;
+    }
 
     match /users/{userId} {
       allow read: if signedIn() && (request.auth.uid == userId || isSuper());
@@ -50,19 +56,38 @@ service cloud.firestore {
       allow write: if false;
     }
     match /announcements/{id} {
-      allow read: if isHR() || isEmployee();
+      allow read: if isHR() || (isEmployee() && announcementPublished() && (
+        resource.data.audience == "all" || resource.data.audience == null ||
+        (resource.data.audience == "department" && resource.data.departmentId == employeeDepartment()) ||
+        (resource.data.audience == "employees" && resource.data.employeeIds.hasAny([userDoc().employeeId]))
+      ));
       allow write: if false;
     }
     match /notifications/{id} {
       allow read: if signedIn() && (resource.data.userId == request.auth.uid || isHR());
       allow write: if false;
     }
+    match /announcementReads/{id} {
+      allow read: if isHR() || (isEmployee() && resource.data.userId == request.auth.uid);
+      allow write: if false;
+    }
     match /companySettings/{id} {
-      allow read: if isHR() || isEmployee();
+      allow read: if isHR();
       allow write: if false;
     }
     match /holidays/{id} {
+      allow read: if isHR() || (isEmployee() && (
+        resource.data.scope != "department" ||
+        resource.data.departmentId == get(/databases/$(database)/documents/employees/$(userDoc().employeeId)).data.departmentId
+      ));
+      allow write: if false;
+    }
+    match /leaveTypes/{id} {
       allow read: if isHR() || isEmployee();
+      allow write: if false;
+    }
+    match /shiftAssignments/{id} {
+      allow read: if isHR() || (isEmployee() && resource.data.employeeId == userDoc().employeeId);
       allow write: if false;
     }
     match /attendanceCorrections/{id} {
@@ -80,6 +105,27 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /counters/{id} {
+      allow read, write: if false;
+    }
+    match /salaryStructures/{id} {
+      allow read, write: if false;
+    }
+    match /employeeSalaryProfiles/{id} {
+      allow read, write: if false;
+    }
+    match /payrollRuns/{id} {
+      allow read, write: if false;
+    }
+    match /payrollRecords/{id} {
+      allow read, write: if false;
+    }
+    match /payrollSettings/{id} {
+      allow read, write: if false;
+    }
+    match /statutorySettings/{id} {
+      allow read, write: if false;
+    }
+    match /pushTokens/{id} {
       allow read, write: if false;
     }
   }

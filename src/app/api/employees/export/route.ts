@@ -5,22 +5,43 @@ import { HR_ROLES } from "@/types";
 import { requireUser } from "@/lib/server/auth";
 import { exportEmployees } from "@/lib/server/directory";
 import { withApi } from "@/lib/server/http";
+import { getSettings } from "@/lib/server/settings";
+
+function csvCell(value: unknown) {
+  let text = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll("\"", "\"\"")}"`;
+}
 
 function csv(columns: string[], rows: (string | number)[][]) {
-  const lines = [columns, ...rows].map((row) => row.map((cell) => `"${String(cell).replaceAll("\"", "\"\"")}"`).join(","));
+  const lines = [columns, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(","));
   return `\uFEFF${lines.join("\n")}`;
 }
 
 export async function GET(request: Request) {
   return withApi(async () => {
     await requireUser(HR_ROLES);
-    const table = await exportEmployees();
+    const [table, settings] = await Promise.all([exportEmployees(), getSettings()]);
     const format = new URL(request.url).searchParams.get("format") || "csv";
     if (format === "pdf") {
       const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+      doc.setFontSize(11);
+      doc.text(settings.companyName || "Company", 40, 28);
       doc.setFontSize(14);
-      doc.text("RK Life Care employee directory", 40, 36);
-      autoTable(doc, { startY: 52, head: [table.columns], body: table.rows.map((row) => row.map(String)), styles: { fontSize: 8 }, headStyles: { fillColor: [79, 70, 229] } });
+      doc.text("Employee directory", 40, 48);
+      autoTable(doc, {
+        startY: 64,
+        head: [table.columns],
+        body: table.rows.map((row) => row.map(String)),
+        styles: { fontSize: 8 },
+        headStyles: { fillColor: [79, 70, 229] },
+        didDrawPage: () => {
+          const width = doc.internal.pageSize.getWidth();
+          const height = doc.internal.pageSize.getHeight();
+          doc.setFontSize(8);
+          doc.text(`Page ${doc.getCurrentPageInfo().pageNumber}`, width - 70, height - 18);
+        },
+      });
       return new Response(new Uint8Array(doc.output("arraybuffer")), {
         headers: { "Content-Type": "application/pdf", "Content-Disposition": "attachment; filename=\"employees.pdf\"" },
       });

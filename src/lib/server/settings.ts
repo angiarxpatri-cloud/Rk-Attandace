@@ -32,9 +32,21 @@ export async function getSettings(): Promise<CompanySettings> {
     address: String(data.address ?? ""),
     phone: String(data.phone ?? ""),
     email: String(data.email ?? ""),
+    website: String(data.website ?? ""),
+    country: String(data.country ?? defaults.country),
+    state: String(data.state ?? ""),
+    city: String(data.city ?? ""),
+    registrationNumber: String(data.registrationNumber ?? ""),
     logoURL: String(data.logoURL || defaults.logoURL),
     logoPath: String(data.logoPath ?? ""),
     timezone: String(data.timezone ?? defaults.timezone),
+    dayBoundary: String(data.dayBoundary ?? defaults.dayBoundary),
+    leaveYearStart: String(data.leaveYearStart ?? defaults.leaveYearStart),
+    employeeCanCancelApproved: data.employeeCanCancelApproved !== false,
+    carryForwardDefault: Number(data.carryForwardDefault ?? defaults.carryForwardDefault),
+    overtimeAfterMinutes: Number(data.overtimeAfterMinutes ?? defaults.overtimeAfterMinutes),
+    sessionTimeoutHours: Number(data.sessionTimeoutHours ?? defaults.sessionTimeoutHours),
+    passwordMinLength: Number(data.passwordMinLength ?? defaults.passwordMinLength),
     workingDays: Array.isArray(data.workingDays) ? data.workingDays.map(Number) : defaults.workingDays,
     officeStart: String(data.officeStart ?? defaults.officeStart),
     officeEnd: String(data.officeEnd ?? defaults.officeEnd),
@@ -54,13 +66,41 @@ export async function getSettings(): Promise<CompanySettings> {
       requireFacePresence: device.requireFacePresence === true,
       manualVerificationFallback: device.manualVerificationFallback !== false,
       evidenceRetentionDays: Number(device.evidenceRetentionDays ?? defaults.attendanceDevice.evidenceRetentionDays),
+      kioskIdleSeconds: Math.min(180, Math.max(15, Number(device.kioskIdleSeconds ?? defaults.attendanceDevice.kioskIdleSeconds))),
     },
     updatedAt: iso(data.updatedAt),
   };
 }
 
-export function settingsPayload(settings: CompanySettings) {
-  return { settings, verification: verificationInfo() };
+export function settingsForActor(role: string, settings: CompanySettings) {
+  const profile = {
+    companyName: settings.companyName,
+    legalName: settings.legalName,
+    address: settings.address,
+    phone: settings.phone,
+    email: settings.email,
+    website: settings.website,
+    country: settings.country,
+    state: settings.state,
+    city: settings.city,
+    logoURL: settings.logoURL,
+    timezone: settings.timezone,
+  };
+  if (role === "kiosk") {
+    return {
+      companyName: settings.companyName,
+      logoURL: settings.logoURL,
+      timezone: settings.timezone,
+      attendanceDevice: { kioskIdleSeconds: settings.attendanceDevice.kioskIdleSeconds },
+    };
+  }
+  if (role === "super_admin") return settings;
+  if (role === "hr_admin") return { ...profile, registrationNumber: settings.registrationNumber };
+  return { ...profile, employeeCanCancelApproved: settings.employeeCanCancelApproved };
+}
+
+export function settingsPayload(settings: CompanySettings, role = "super_admin") {
+  return { settings: settingsForActor(role, settings), verification: role === "super_admin" ? verificationInfo() : { provider: "", configured: false, detail: "" } };
 }
 
 export async function updateSettings(actor: SessionUser, input: SettingsInput) {
@@ -74,8 +114,15 @@ export async function updateSettings(actor: SessionUser, input: SettingsInput) {
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: actor.uid,
   }, { merge: true });
-  await audit(actor, { action: "settings.update", entity: "companySettings", entityId: DOC, summary: "Updated company settings." });
-  return settingsPayload(await getSettings());
+  await audit(actor, {
+    action: "settings.update",
+    entity: "companySettings",
+    entityId: DOC,
+    summary: "Updated company settings.",
+    before: { companyName: current.companyName, timezone: current.timezone, graceMinutes: current.graceMinutes, workingDays: current.workingDays },
+    after: { companyName: input.companyName, timezone: input.timezone, graceMinutes: input.graceMinutes, workingDays: input.workingDays },
+  });
+  return settingsPayload(await getSettings(), actor.role);
 }
 
 export async function saveLogo(actor: SessionUser, logoURL: string, logoPath: string) {
@@ -87,7 +134,7 @@ export async function saveLogo(actor: SessionUser, logoURL: string, logoPath: st
     updatedBy: actor.uid,
   }, { merge: true });
   await audit(actor, { action: "settings.logo", entity: "companySettings", entityId: DOC, summary: "Updated the company logo." });
-  return settingsPayload(await getSettings());
+  return settingsPayload(await getSettings(), actor.role);
 }
 
 function secretsMatch(input: string, expected: string) {

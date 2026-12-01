@@ -1,3 +1,7 @@
+export function localMonth(now = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
 export function companyToday(timeZone: string, now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone,
@@ -5,6 +9,25 @@ export function companyToday(timeZone: string, now = new Date()) {
     month: "2-digit",
     day: "2-digit",
   }).format(now);
+}
+
+export function companyBusinessDate(timeZone: string, boundary = "00:00", now = new Date()) {
+  const today = companyToday(timeZone, now);
+  if (!/^\d{2}:\d{2}$/.test(boundary) || boundary === "00:00") return today;
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const [hour, minute] = clock.split(":").map(Number);
+  const [boundaryHour, boundaryMinute] = boundary.split(":").map(Number);
+  if (hour * 60 + minute >= boundaryHour * 60 + boundaryMinute) return today;
+  const previous = new Date(`${today}T00:00:00Z`);
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  return previous.toISOString().slice(0, 10);
+}
+
+export function leaveYear(timeZone: string, start = "01-01", now = new Date()) {
+  const today = companyToday(timeZone, now);
+  const boundary = /^\d{2}-\d{2}$/.test(start) ? start : "01-01";
+  const year = Number(today.slice(0, 4));
+  return today.slice(5) < boundary ? year - 1 : year;
 }
 
 export function zonedParts(date: Date, timeZone: string) {
@@ -26,6 +49,17 @@ export function zonedParts(date: Date, timeZone: string) {
     hour: bag.hour === "24" ? 0 : Number(bag.hour),
     minute: Number(bag.minute),
   };
+}
+
+export function companyDateTime(timeZone: string, now = new Date()) {
+  const parts = zonedParts(now, timeZone);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}`;
+}
+
+export function scheduleIsDue(publishAt: string, companyStamp: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(publishAt)) return false;
+  return publishAt.slice(0, 16) <= companyStamp.slice(0, 16);
 }
 
 export function weekdayFromDateString(date: string) {
@@ -148,6 +182,14 @@ export function upcomingAnniversary(source: string, from: string, withinDays: nu
 
 export function companyYear(timeZone: string, now = new Date()) {
   return Number(companyToday(timeZone, now).slice(0, 4));
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+export function sessionLifetimeMs(hours: number) {
+  const safe = Number.isFinite(hours) ? hours : 120;
+  const clamped = Math.min(14 * 24, Math.max(1, Math.trunc(safe)));
+  return clamped * HOUR_MS;
 }
 
 export function isValidTimeZone(timeZone: string) {

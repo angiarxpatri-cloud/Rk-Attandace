@@ -7,7 +7,7 @@ export type Gender = "male" | "female" | "other";
 export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
 export type EmployeeStatus = "active" | "inactive" | "terminated";
 export type LeaveType = "casual" | "sick" | "earned" | "unpaid";
-export type LeaveStatus = "pending" | "approved" | "rejected" | "cancelled";
+export type LeaveStatus = "pending" | "approved" | "rejected" | "cancelled" | "info_requested";
 export type AttendanceStatus =
   | "present"
   | "late"
@@ -45,9 +45,21 @@ export type CompanySettings = {
   address: string;
   phone: string;
   email: string;
+  website: string;
+  country: string;
+  state: string;
+  city: string;
+  registrationNumber: string;
   logoURL: string;
   logoPath: string;
   timezone: string;
+  dayBoundary: string;
+  leaveYearStart: string;
+  employeeCanCancelApproved: boolean;
+  carryForwardDefault: number;
+  overtimeAfterMinutes: number;
+  sessionTimeoutHours: number;
+  passwordMinLength: number;
   workingDays: number[];
   officeStart: string;
   officeEnd: string;
@@ -62,6 +74,7 @@ export type CompanySettings = {
     requireFacePresence: boolean;
     manualVerificationFallback: boolean;
     evidenceRetentionDays: number;
+    kioskIdleSeconds: number;
   };
   updatedAt?: string | null;
 };
@@ -104,6 +117,8 @@ export type Shift = {
   graceMinutes: number;
   breakMinutes: number;
   weeklyOff: number[];
+  workingDays: number[];
+  overtimeEligible: boolean;
   active: boolean;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -155,6 +170,7 @@ export type EmployeeDocument = {
   path: string;
   contentType: string;
   size: number;
+  uploadedByName?: string;
   createdAt?: string | null;
 };
 
@@ -167,6 +183,7 @@ export type LeaveBalance = {
   sick: LeaveBucket;
   earned: LeaveBucket;
   unpaid: LeaveBucket;
+  extra: Record<string, LeaveBucket>;
   updatedAt?: string | null;
 };
 
@@ -177,11 +194,14 @@ export type LeaveApplication = {
   employeeName: string;
   employeeCode: string;
   departmentId: string;
-  type: LeaveType;
+  type: string;
   startDate: string;
   endDate: string;
   days: number;
   halfDay: boolean;
+  halfSession: "full" | "first" | "second";
+  deductsBalance: boolean;
+  history: { action: string; byName: string; note: string; at: string }[];
   reason: string;
   attachmentName: string;
   status: LeaveStatus;
@@ -228,6 +248,7 @@ export type AttendanceRecord = {
   openSession: boolean;
   onWeeklyOff: boolean;
   source: AttendanceSource;
+  statusOverride: boolean;
   verification: VerificationResult;
   correction: AttendanceCorrection | null;
   createdAt?: string | null;
@@ -239,12 +260,22 @@ export type Announcement = {
   id: string;
   title: string;
   body: string;
-  audience: "all" | "department";
+  audience: "all" | "department" | "employees";
   departmentId: string;
+  employeeIds: string[];
+  category: string;
+  priority: "low" | "normal" | "high";
+  status: "draft" | "scheduled" | "published" | "archived";
+  publishAt: string;
+  expiresAt: string;
   pinned: boolean;
   active: boolean;
   authorId: string;
   authorName: string;
+  coverPath: string;
+  attachmentPath: string;
+  attachmentName: string;
+  read?: boolean;
   createdAt?: string | null;
   updatedAt?: string | null;
 };
@@ -260,14 +291,25 @@ export type AppNotification = {
   createdAt?: string | null;
 };
 
+export type AuditChange = {
+  field: string;
+  before: string | number | boolean | null;
+  after: string | number | boolean | null;
+};
+
 export type AuditLog = {
   id: string;
   actorUid: string;
   actorName: string;
+  actorRole: string;
   action: string;
+  module: string;
   entity: string;
   entityId: string;
   summary: string;
+  reason: string;
+  result: "success" | "failure";
+  changes: AuditChange[];
   createdAt?: string | null;
 };
 

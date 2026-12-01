@@ -6,8 +6,14 @@ import { listAttendance } from "@/lib/server/timekeeping";
 import { formatCompanyTime } from "@/lib/time";
 import { formatMinutes } from "@/lib/utils";
 
+function csvCell(value: string) {
+  let text = value;
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll("\"", "\"\"")}"`;
+}
+
 function csv(columns: string[], rows: string[][]) {
-  const lines = [columns, ...rows].map((row) => row.map((cell) => `"${cell.replaceAll("\"", "\"\"")}"`).join(","));
+  const lines = [columns, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(","));
   return `\uFEFF${lines.join("\n")}`;
 }
 

@@ -11,7 +11,7 @@ export async function POST(request: Request, context: Context) {
     const actor = await requireUser(HR_ROLES);
     const { id } = await context.params;
     const input = await readJson(request, assignShiftSchema);
-    await assignShift(actor, id, input.employeeIds);
+    await assignShift(actor, id, input);
     return Response.json({ ok: true });
   });
 }

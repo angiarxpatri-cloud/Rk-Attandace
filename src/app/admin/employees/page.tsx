@@ -46,10 +46,23 @@ export default function EmployeesPage() {
     return rows;
   }, [data, sort]);
   const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
-  const visible = items.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+  const currentPage = Math.min(page, pages - 1);
+  const visible = items.slice(currentPage * PAGE_SIZE, currentPage * PAGE_SIZE + PAGE_SIZE);
   const stats = data?.stats;
 
+  async function updateEmployment(person: Employee) {
+    const next = person.status === "active" ? "inactive" : "active";
+    try {
+      await patchJson(`/api/employees/${person.id}`, { status: next });
+      toast.success(next === "inactive" ? "Employee deactivated" : "Employee reactivated");
+      await reload();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update this employee.");
+    }
+  }
+
   async function download(format: "csv" | "xlsx" | "pdf") {
+    try {
     const response = await fetch(`/api/employees/export?format=${format}`);
     if (!response.ok) { toast.error("Export failed"); return; }
     const blob = await response.blob();
@@ -59,6 +72,9 @@ export default function EmployeesPage() {
     link.download = `employees.${format === "xlsx" ? "xlsx" : format}`;
     link.click();
     URL.revokeObjectURL(url);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Export failed");
+    }
   }
 
   async function previewImport(file: File) {
@@ -179,7 +195,7 @@ export default function EmployeesPage() {
                   <div className="flex items-center gap-3">
                     <input type="checkbox" checked={selected.includes(person.id)} onChange={(event) => setSelected(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))} />
                     <Avatar name={person.fullName} src={person.photoURL} />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{person.fullName}</p>
                       <p className="font-mono text-xs text-muted">{person.employeeCode}</p>
                     </div>
@@ -190,7 +206,7 @@ export default function EmployeesPage() {
                   <div className="flex flex-wrap gap-3 text-sm">
                     <Link href={`/admin/employees/${person.id}`} className="font-medium text-brand">View</Link>
                     <Link href={`/admin/employees/${person.id}`} className="font-medium text-brand" onClick={() => sessionStorage.setItem("employee-tab", "edit")}>Edit</Link>
-                    <button className="text-rose-600" onClick={async () => { await patchJson(`/api/employees/${person.id}`, { status: person.status === "active" ? "inactive" : "active" }); toast.success(person.status === "active" ? "Employee deactivated" : "Employee reactivated"); await reload(); }}>{person.status === "active" ? "Deactivate" : "Activate"}</button>
+                    <button className="text-rose-600" onClick={() => void updateEmployment(person)}>{person.status === "active" ? "Deactivate" : "Activate"}</button>
                     {user?.role === "super_admin" ? <button className="text-rose-600" onClick={() => setPendingDelete(person)}>Delete</button> : null}
                   </div>
                 </div>
@@ -233,7 +249,7 @@ export default function EmployeesPage() {
                         <div className="flex gap-3">
                           <Link href={`/admin/employees/${person.id}`} className="font-medium text-brand">View</Link>
                           <Link href={`/admin/employees/${person.id}`} className="font-medium text-brand" onClick={() => sessionStorage.setItem("employee-tab", "edit")}>Edit</Link>
-                          <button className="text-rose-600" onClick={async () => { await patchJson(`/api/employees/${person.id}`, { status: person.status === "active" ? "inactive" : "active" }); toast.success(person.status === "active" ? "Employee deactivated" : "Employee reactivated"); await reload(); }}>
+                          <button className="text-rose-600" onClick={() => void updateEmployment(person)}>
                             {person.status === "active" ? "Deactivate" : "Activate"}
                           </button>
                           {user?.role === "super_admin" ? <button className="text-rose-600" onClick={() => setPendingDelete(person)}>Delete</button> : null}
@@ -247,8 +263,8 @@ export default function EmployeesPage() {
             <div className="flex items-center justify-between px-4 py-3 text-sm">
               <span className="text-muted">{items.length} employees</span>
               <div className="flex gap-2">
-                <Button size="sm" variant="secondary" disabled={page === 0} onClick={() => setPage((current) => current - 1)}>Previous</Button>
-                <Button size="sm" variant="secondary" disabled={page + 1 >= pages} onClick={() => setPage((current) => current + 1)}>Next</Button>
+                <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+                <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)}>Next</Button>
               </div>
             </div>
           </>

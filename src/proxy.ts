@@ -9,7 +9,10 @@ export function proxy(request: NextRequest) {
   if (protectedPath && !session) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.searchParams.set("next", pathname);
+    url.search = "";
+    if (pathname.startsWith("/") && !pathname.startsWith("//") && !pathname.includes("\\") && !pathname.split("/").includes("..")) {
+      url.searchParams.set("next", pathname);
+    }
     return NextResponse.redirect(url);
   }
   return NextResponse.next();

@@ -7,6 +7,7 @@ import { createEmployee, listEmployees, updateEmployee } from "@/lib/server/peop
 import { assertDocument, deleteStoredFile, signedReadUrl, uploadPrivate } from "@/lib/server/storage";
 import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
+import { notifyRoles, notifyUser } from "@/lib/server/notify";
 import { iso } from "@/lib/server/mappers";
 import { employeeSchema, type EmployeeInput } from "@/lib/validators";
 import type { EmployeeDocument, SessionUser } from "@/types";
@@ -41,7 +42,7 @@ export async function exportEmployees() {
       person.employmentType,
       person.status,
     ]),
-    truncated: false,
+    truncated: items.length >= 1000,
   };
 }
 
@@ -171,7 +172,14 @@ export async function previewEmployeeImport(buffer: Buffer, filename: string) {
     total: preview.length,
     valid: preview.filter((item) => item.valid).length,
     invalid: preview.filter((item) => !item.valid).length,
-    rows: preview.map(({ input: _input, ...row }) => row),
+    rows: preview.map((item) => ({
+      row: item.row,
+      name: item.name,
+      email: item.email,
+      employeeCode: item.employeeCode,
+      errors: item.errors,
+      valid: item.valid,
+    })),
     ready: preview.filter((item) => item.valid && item.input).map((item) => item.input as EmployeeInput),
   };
 }
@@ -205,6 +213,7 @@ export async function listDocuments(employeeId: string): Promise<EmployeeDocumen
         path: String(data.path ?? ""),
         contentType: String(data.contentType ?? ""),
         size: Number(data.size ?? 0),
+        uploadedByName: String(data.uploadedByName ?? ""),
         createdAt: iso(data.createdAt),
       };
     })
@@ -215,22 +224,47 @@ export async function addDocument(actor: SessionUser, employeeId: string, file: 
   const employee = await adminDb().collection("employees").doc(employeeId).get();
   if (!employee.exists) throw new ApiError(404, "Employee was not found.");
   const safeKind = (KINDS.includes(kind as DocumentKind) ? kind : "other") as DocumentKind;
-  assertDocument(file.buffer, file.contentType);
+  const storedType = assertDocument(file.buffer, file.contentType);
   const cleanName = file.name.replace(/[^\w.\- ]+/g, "").slice(0, 80) || "document";
   const path = `employee-documents/${employeeId}/${randomUUID()}-${cleanName}`;
-  await uploadPrivate(path, file.buffer, file.contentType);
+  await uploadPrivate(path, file.buffer, storedType);
   const ref = adminDb().collection("employeeDocuments").doc();
-  await ref.set({
-    employeeId,
-    name: cleanName,
-    kind: safeKind,
-    path,
-    contentType: file.contentType,
-    size: file.buffer.length,
-    uploadedBy: actor.uid,
-    createdAt: FieldValue.serverTimestamp(),
-  });
-  await audit(actor, { action: "employee.document", entity: "employees", entityId: employeeId, summary: `Uploaded ${safeKind} for ${employee.data()?.fullName ?? employeeId}.` });
+  try {
+    await ref.set({
+      employeeId,
+      name: cleanName,
+      kind: safeKind,
+      path,
+      contentType: storedType,
+      size: file.buffer.length,
+      uploadedBy: actor.uid,
+      uploadedByName: actor.displayName,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  } catch (error) {
+    await deleteStoredFile(path);
+    throw error;
+  }
+  const person = String(employee.data()?.fullName ?? employeeId);
+  await audit(actor, { action: "employee.document", entity: "employees", entityId: employeeId, summary: `Uploaded ${safeKind} for ${person}.` }).catch(() => undefined);
+  const authUid = String(employee.data()?.authUid ?? "");
+  if (actor.role === "employee") {
+    await notifyRoles(["super_admin", "hr_admin"], {
+      title: "Document uploaded",
+      body: `${person} added a document to their profile.`,
+      type: "employee",
+      href: `/admin/employees/${employeeId}`,
+      dedupeKey: `employee-document:${ref.id}`,
+    }).catch(() => undefined);
+  } else if (authUid) {
+    await notifyUser(authUid, {
+      title: "Document added",
+      body: "A document was added to your profile.",
+      type: "employee",
+      href: "/employee/profile",
+      dedupeKey: `employee-document:${ref.id}`,
+    }).catch(() => undefined);
+  }
   return { id: ref.id };
 }
 
