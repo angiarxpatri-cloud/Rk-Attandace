@@ -7,12 +7,14 @@ describe("audit records", () => {
     expect(auditResult("auth.login_failed")).toBe("failure");
     expect(auditResult("auth.forbidden")).toBe("failure");
     expect(auditResult("attendance.rejected")).toBe("failure");
+    expect(auditResult("leave.rejected")).toBe("success");
     expect(auditResult("employee.update")).toBe("success");
     expect(auditResult("auth.login", "success")).toBe("success");
   });
 
   it("stores only changed safe fields", () => {
-    expect(scrubAudit({ companyName: "RK", password: "secret", token: "abc" })).toEqual({ companyName: "RK" });
+    expect(scrubAudit({ companyName: "RK", password: "secret", token: "abc", photoURL: "https://example.test/file" })).toEqual({ companyName: "RK" });
+    expect(auditChanges({ policy: { casual: 8, password: "old" } }, { policy: { casual: 12, password: "new" } })[0]?.after).toBe("casual: 12");
     expect(auditChanges(
       { status: "active", departmentId: "ops", password: "old" },
       { status: "inactive", departmentId: "ops", password: "new" },

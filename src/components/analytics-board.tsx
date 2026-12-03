@@ -64,7 +64,7 @@ export function AnalyticsBoard({ departmentId }: { departmentId: string }) {
           <p className="text-sm text-muted">{data?.range ? `${data.range.from} to ${data.range.to}` : "Choose a range. Day-level charts cover at most 31 days."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {VIEWS.map(([value, label]) => <button key={value} className={`rounded-full px-3 py-1 text-sm ${view === value ? "bg-brand text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300"}`} onClick={() => setView(value)}>{label}</button>)}
+          {VIEWS.map(([value, label]) => <button key={value} className={`rounded-full px-3 py-1 text-sm ${view === value ? "bg-brand-fill text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300"}`} onClick={() => setView(value)}>{label}</button>)}
         </div>
       </div>
       <Card className="grid gap-3 p-4 md:grid-cols-3">

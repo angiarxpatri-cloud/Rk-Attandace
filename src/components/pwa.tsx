@@ -12,14 +12,22 @@ export function PwaRegistrar() {
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
+    const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
     let cancelled = false;
+    let refreshing = false;
+    const onController = () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    };
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", onController);
     navigator.serviceWorker.register("/sw.js").then((registration) => {
       registration.addEventListener("updatefound", () => {
         const worker = registration.installing;
         worker?.addEventListener("statechange", () => {
           if (worker.state === "installed" && navigator.serviceWorker.controller) {
             toast("An update is ready", {
-              action: { label: "Reload", onClick: () => { worker.postMessage("skip-waiting"); window.location.reload(); } },
+              action: { label: "Reload", onClick: () => worker.postMessage("skip-waiting") },
             });
           }
         });
@@ -29,16 +37,17 @@ export function PwaRegistrar() {
       event.preventDefault();
       if (!cancelled) setInstallEvent(event as BeforeInstallPromptEvent);
     };
-    window.addEventListener("beforeinstallprompt", onInstall);
+    if (!standalone) window.addEventListener("beforeinstallprompt", onInstall);
     return () => {
       cancelled = true;
+      navigator.serviceWorker.removeEventListener("controllerchange", onController);
       window.removeEventListener("beforeinstallprompt", onInstall);
     };
   }, []);
 
   if (!installEvent) return null;
   return (
-    <button type="button" className="fixed right-4 z-40 rounded-full bg-brand px-4 py-2 text-sm text-white shadow-lg bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-6" onClick={() => void installEvent.prompt().finally(() => setInstallEvent(null))}>
+    <button type="button" className="fixed right-4 z-40 rounded-full bg-brand-fill px-4 py-2 text-sm text-white shadow-lg bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-6" onClick={() => void installEvent.prompt().finally(() => setInstallEvent(null))}>
       Install app
     </button>
   );

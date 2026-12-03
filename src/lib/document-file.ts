@@ -13,6 +13,12 @@ export function documentKindLabel(kind: string) {
   return KINDS.find(([value]) => value === kind)?.[1] ?? "Other";
 }
 
+export function ownsDocumentPath(employeeId: string, storedPath: string) {
+  if (!employeeId || /[\\/]|\.\./.test(employeeId)) return false;
+  const prefix = `employee-documents/${employeeId}/`;
+  return storedPath.startsWith(prefix) && !storedPath.slice(prefix.length).includes("..") && !storedPath.includes("\\") && !storedPath.includes("//");
+}
+
 export function detectedDocumentType(bytes: Uint8Array) {
   if (bytes.length >= 4 && String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === "%PDF") return "application/pdf";
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";

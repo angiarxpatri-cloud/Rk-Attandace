@@ -4,6 +4,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import type { AppNotification, UserRole } from "@/types";
 import { ApiError } from "@/lib/server/http";
+import { internalPath } from "@/lib/utils";
 import { iso } from "@/lib/server/mappers";
 import { sendPush } from "@/lib/server/push";
 
@@ -120,12 +121,14 @@ export async function sendManagedNotification(input: { title: string; body: stri
     return matched ? [authUid] : [];
   });
   if (!recipients.length) throw new ApiError(400, "No active employees matched that audience.");
+  const href = internalPath(input.href || "/employee/notifications");
+  if (!href.startsWith("/employee/")) throw new ApiError(400, "Employee notification links must stay inside the employee portal.");
   const stamp = new Date().toISOString().slice(0, 16);
   const count = await createBulkNotifications(recipients, {
     title: input.title,
     body: input.body,
     type: "message",
-    href: input.href || "/employee/notifications",
+    href,
     dedupeKey: `admin:${stamp}:${input.title}`,
   });
   return { count };

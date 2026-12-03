@@ -23,9 +23,18 @@ export function companyBusinessDate(timeZone: string, boundary = "00:00", now = 
   return previous.toISOString().slice(0, 10);
 }
 
+export function isCalendarMonthDay(value: string) {
+  const match = /^(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  const lengths = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return month >= 1 && month <= 12 && day >= 1 && day <= lengths[month];
+}
+
 export function leaveYear(timeZone: string, start = "01-01", now = new Date()) {
   const today = companyToday(timeZone, now);
-  const boundary = /^\d{2}-\d{2}$/.test(start) ? start : "01-01";
+  const boundary = isCalendarMonthDay(start) ? start : "01-01";
   const year = Number(today.slice(0, 4));
   return today.slice(5) < boundary ? year - 1 : year;
 }

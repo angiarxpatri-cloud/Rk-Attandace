@@ -2,11 +2,12 @@ import "server-only";
 import { FieldValue, Timestamp, type DocumentSnapshot } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { auditChanges, auditResult, csvCell, scrubAudit, type AuditChange } from "@/lib/audit-shape";
+import { ApiError } from "@/lib/server/http";
 import { iso } from "@/lib/server/mappers";
 import { addDays, companyToday, zonedDateTimeToUtc } from "@/lib/time";
 import type { SessionUser } from "@/types";
 
-export async function audit(actor: Pick<SessionUser, "uid" | "displayName"> & { role?: string }, entry: {
+type AuditEntry = {
   action: string;
   entity: string;
   entityId: string;
@@ -16,25 +17,37 @@ export async function audit(actor: Pick<SessionUser, "uid" | "displayName"> & { 
   result?: "success" | "failure";
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
-}) {
+};
+
+function auditDocument(actor: Pick<SessionUser, "uid" | "displayName"> & { role?: string }, entry: AuditEntry) {
   const before = scrubAudit(entry.before);
   const after = scrubAudit(entry.after);
-  await adminDb().collection("auditLogs").add({
+  const oneLine = (value: string, max: number) => value.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return {
     actorUid: actor.uid,
-    actorName: actor.displayName,
+    actorName: oneLine(actor.displayName || "", 120),
     actorRole: actor.role ?? "",
-    action: entry.action,
-    module: entry.module ?? entry.entity,
-    entity: entry.entity,
-    entityId: entry.entityId,
-    summary: entry.summary.slice(0, 300),
-    reason: (entry.reason ?? "").slice(0, 300),
+    action: oneLine(entry.action, 80),
+    module: oneLine(entry.module ?? entry.entity, 80),
+    entity: oneLine(entry.entity, 80),
+    entityId: oneLine(entry.entityId, 120),
+    summary: oneLine(entry.summary, 300),
+    reason: oneLine(entry.reason ?? "", 300),
     result: auditResult(entry.action, entry.result),
     before,
     after,
     changes: auditChanges(before, after),
     createdAt: FieldValue.serverTimestamp(),
-  });
+  };
+}
+
+export async function audit(actor: Pick<SessionUser, "uid" | "displayName"> & { role?: string }, entry: AuditEntry) {
+  await adminDb().collection("auditLogs").add(auditDocument(actor, entry));
+}
+
+/** Write the audit document in the same transaction as the business change. Do not call this and audit() for one commit. */
+export function stageAudit(writer: { set: (ref: FirebaseFirestore.DocumentReference, data: FirebaseFirestore.DocumentData) => unknown }, actor: Pick<SessionUser, "uid" | "displayName"> & { role?: string }, entry: AuditEntry) {
+  writer.set(adminDb().collection("auditLogs").doc(), auditDocument(actor, entry));
 }
 
 export type AuditItem = {
@@ -115,6 +128,10 @@ export async function listAudit(actor: SessionUser, url: URL, options?: { pageSi
     to: url.searchParams.get("to") || "",
     zone,
   };
+  if ((filters.from && !/^\d{4}-\d{2}-\d{2}$/.test(filters.from)) || (filters.to && !/^\d{4}-\d{2}-\d{2}$/.test(filters.to))) {
+    throw new ApiError(400, "Use a valid date range.");
+  }
+  if (filters.from && filters.to && filters.from > filters.to) throw new ApiError(400, "The start date cannot be after the end date.");
   const start = filters.from ? Timestamp.fromDate(zonedDateTimeToUtc(filters.from, "00:00", zone)) : null;
   const end = filters.to ? Timestamp.fromDate(new Date(zonedDateTimeToUtc(addDays(filters.to, 1), "00:00", zone).getTime() - 1)) : null;
   let countQuery: FirebaseFirestore.Query = adminDb().collection("auditLogs");
@@ -132,6 +149,7 @@ export async function listAudit(actor: SessionUser, url: URL, options?: { pageSi
   const items: AuditItem[] = [];
   let scanned = 0;
   let exhausted = false;
+  let endDoc: DocumentSnapshot | null = null;
   while (items.length <= pageSize && scanned < scanCap) {
     let query: FirebaseFirestore.Query = adminDb().collection("auditLogs").orderBy("createdAt", "desc");
     if (start) query = query.where("createdAt", ">=", start);
@@ -144,6 +162,7 @@ export async function listAudit(actor: SessionUser, url: URL, options?: { pageSi
     }
     scanned += snap.size;
     cursor = snap.docs[snap.docs.length - 1] ?? cursor;
+    endDoc = cursor;
     if (snap.size < 50) exhausted = true;
     for (const doc of snap.docs) {
       const item = mapLog(doc.id, doc.data());
@@ -155,7 +174,7 @@ export async function listAudit(actor: SessionUser, url: URL, options?: { pageSi
   }
 
   const page = items.slice(0, pageSize);
-  const nextCursor = items.length > pageSize ? page[page.length - 1]?.id ?? "" : "";
+  const nextCursor = items.length > pageSize ? page[page.length - 1]?.id ?? "" : !exhausted && endDoc ? endDoc.id : "";
   return {
     items: page,
     pageSize,

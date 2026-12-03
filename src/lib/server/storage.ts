@@ -15,11 +15,20 @@ export function decodeDataUrl(dataUrl: string) {
   return { buffer, contentType };
 }
 
-export function assertImage(buffer: Buffer, contentType: string) {
-  if (!["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+function matchesImage(buffer: Buffer, contentType: string) {
+  if (contentType === "image/png") return buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  if (contentType === "image/jpeg") return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  if (contentType === "image/webp") {
+    return buffer.length >= 12 && buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP";
+  }
+  return false;
+}
+
+export function assertImage(buffer: Buffer, contentType: string, minBytes = 800) {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(contentType) || !matchesImage(buffer, contentType)) {
     throw new ApiError(400, "Upload a JPG, PNG, or WebP image.");
   }
-  if (buffer.length < 800) throw new ApiError(400, "The image looks empty. Capture it again.");
+  if (buffer.length < minBytes) throw new ApiError(400, "The image looks empty. Capture it again.");
   if (buffer.length > MAX_BYTES) throw new ApiError(400, "Image must be smaller than 1.5 MB.");
 }
 
@@ -88,10 +97,10 @@ export async function uploadImage(path: string, buffer: Buffer, contentType: str
   return { path, url };
 }
 
-export async function readUploadedFile(file: FormDataEntryValue | null) {
+export async function readUploadedFile(file: FormDataEntryValue | null, minBytes = 800) {
   if (!(file instanceof File)) throw new ApiError(400, "Choose an image to upload.");
   const buffer = Buffer.from(await file.arrayBuffer());
   const contentType = file.type === "image/jpg" ? "image/jpeg" : file.type;
-  assertImage(buffer, contentType);
+  assertImage(buffer, contentType, minBytes);
   return { buffer, contentType };
 }

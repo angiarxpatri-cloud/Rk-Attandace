@@ -97,7 +97,9 @@ export default function AttendancePage() {
       return a.employeeName.localeCompare(b.employeeName);
     });
   }, [register.data?.rows, departmentId, designationId, shiftId, status, q, sort]);
-  const visible = rows.slice(page * PAGE, page * PAGE + PAGE);
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const visible = rows.slice(currentPage * PAGE, currentPage * PAGE + PAGE);
   const stats = register.data?.stats;
 
   async function correct(form: FormData) {
@@ -261,8 +263,8 @@ export default function AttendancePage() {
         <div className="flex items-center justify-between px-4 py-3 text-sm">
           <span className="text-muted">{rows.length} people</span>
           <div className="flex gap-2">
-            <Button variant="secondary" disabled={page === 0} onClick={() => setPage((value) => value - 1)}>Previous</Button>
-            <Button variant="secondary" disabled={(page + 1) * PAGE >= rows.length} onClick={() => setPage((value) => value + 1)}>Next</Button>
+            <Button variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+            <Button variant="secondary" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
           </div>
         </div>
       </Card>

@@ -12,6 +12,19 @@ export function isWeeklyOff(date: string, weeklyOff: number[]) {
   return weeklyOff.includes(weekdayFromDateString(date));
 }
 
+/** An open overnight shift stays on yesterday. A new check-in uses today. */
+export function punchAttendanceDate(input: {
+  today: string;
+  yesterday: string;
+  overnight: boolean;
+  todayHasCheckIn: boolean;
+  yesterdayStillOpen: boolean;
+}) {
+  if (input.todayHasCheckIn) return input.today;
+  if (input.overnight && input.yesterdayStillOpen) return input.yesterday;
+  return input.today;
+}
+
 export function lateMinutesFor(checkIn: Date, shift: Pick<Shift, "startTime" | "graceMinutes">, timeZone: string) {
   const parts = zonedParts(checkIn, timeZone);
   let arrived = parts.hour * 60 + parts.minute;
@@ -43,6 +56,7 @@ export function resolveAttendance(input: {
   fullDayMinMinutes: number;
   halfDayMinMinutes: number;
   onWeeklyOff: boolean;
+  overtimeAfterMinutes?: number;
 }) {
   const scheduled = scheduledMinutes(input.shift);
   const late = input.onWeeklyOff ? 0 : lateMinutesFor(input.checkIn, input.shift, input.timeZone);
@@ -56,11 +70,13 @@ export function resolveAttendance(input: {
   else if (!input.onWeeklyOff && work != null && work < fullMin) status = "half_day";
   else if (!input.onWeeklyOff && late > 0) status = "late";
 
+  const configured = Number(input.overtimeAfterMinutes);
+  const overtimeBase = Number.isFinite(configured) && configured > 0 ? configured : scheduled;
   const overtime = input.onWeeklyOff
     ? (work ?? 0)
     : work == null
       ? 0
-      : Math.max(0, work - scheduled);
+      : Math.max(0, work - overtimeBase);
 
   return {
     status,

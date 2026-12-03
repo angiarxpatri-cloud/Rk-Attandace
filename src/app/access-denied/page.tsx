@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { requireAuth } from "@/lib/server/auth";
 import { homeForRole } from "@/lib/labels";
 import { Button } from "@/components/ui";
@@ -6,6 +7,7 @@ import { Button } from "@/components/ui";
 export const instant = false;
 
 export default async function AccessDeniedPage() {
+  await connection();
   let href = "/login";
   let label = "Back to sign in";
   try {

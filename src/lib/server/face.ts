@@ -1,5 +1,6 @@
 import "server-only";
 import type { VerificationInfo, VerificationResult } from "@/types";
+import { faceProviderUrlAllowed } from "@/lib/request-guard";
 import { ApiError } from "@/lib/server/http";
 
 export function verificationInfo(): VerificationInfo {
@@ -24,6 +25,10 @@ export async function verifyAttendanceSelfie(input: {
   referenceUrl: string;
 }): Promise<VerificationResult> {
   const info = verificationInfo();
+  const providerUrl = process.env.FACE_VERIFICATION_URL ?? "";
+  if (info.configured && !faceProviderUrlAllowed(providerUrl)) {
+    throw new ApiError(503, "The face verification address is not an allowed HTTPS destination.");
+  }
   if (!info.configured) {
     return {
       provider: "none",
@@ -37,7 +42,7 @@ export async function verifyAttendanceSelfie(input: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetch(process.env.FACE_VERIFICATION_URL!, {
+    const response = await fetch(providerUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

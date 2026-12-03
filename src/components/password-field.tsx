@@ -12,7 +12,7 @@ export function PasswordField(props: InputHTMLAttributes<HTMLInputElement>) {
       <Input {...props} type={visible ? "text" : "password"} className={cn("pr-11", props.className)} />
       <button
         type="button"
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted"
+        className="absolute right-0 top-0 grid h-11 w-11 place-items-center text-muted"
         aria-label={visible ? "Hide password" : "Show password"}
         onClick={(event) => {
           event.preventDefault();

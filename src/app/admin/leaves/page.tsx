@@ -38,12 +38,16 @@ export default function LeavesPage() {
   const [decision, setDecision] = useState<LeaveApplication | null>(null);
   const [applyOpen, setApplyOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [page, setPage] = useState(0);
   const summary = data?.summary;
   const selectedType = types.data?.items.find((type) => type.code === typeCode) ?? types.data?.items.find((type) => type.active);
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return (data?.items ?? []).filter((leave) => !needle || `${leave.employeeName} ${leave.employeeCode} ${leave.reason}`.toLowerCase().includes(needle));
   }, [data?.items, query]);
+  const pageCount = Math.max(1, Math.ceil(visible.length / 8));
+  const currentPage = Math.min(page, pageCount - 1);
+  const rows = visible.slice(currentPage * 8, currentPage * 8 + 8);
   const monthStart = `${month}-01`;
   const monthEnd = addDays(shiftMonths(monthStart, 1), -1);
   const monthEvents = (data?.events ?? []).filter((event) => event.startDate <= monthEnd && monthStart <= event.endDate);
@@ -113,16 +117,16 @@ export default function LeavesPage() {
           </div>
         </Card>
       </div>
-      <Field label="Search"><Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, ID, or reason" /></Field>
+      <Field label="Search"><Input value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="Name, ID, or reason" /></Field>
       <div className="flex flex-wrap gap-2">
         {["pending", "approved", "rejected", "cancelled", "info_requested", ""].map((item) => (
-          <button key={item || "all"} onClick={() => setStatus(item)} className={`rounded-full px-3 py-1.5 text-sm capitalize ${status === item ? "bg-brand text-white" : "bg-card ring-1 ring-line"}`}>{item ? item.replaceAll("_", " ") : "All"}</button>
+          <button key={item || "all"} onClick={() => { setStatus(item); setPage(0); }} className={`rounded-full px-3 py-1.5 text-sm capitalize ${status === item ? "bg-brand-fill text-white" : "bg-card ring-1 ring-line"}`}>{item ? item.replaceAll("_", " ") : "All"}</button>
         ))}
       </div>
       <Card>
         {loading ? <p className="p-6 text-sm text-muted">Loading leave…</p> : error ? <EmptyState title="Could not load leave" body={error} /> : visible.length === 0 ? <EmptyState title="No requests" body="Employees can apply from their portal, or HR can record one here." /> : (
           <div className="divide-y divide-line">
-            {visible.map((leave) => (
+            {rows.map((leave) => (
               <div key={leave.id} className="flex flex-col gap-3 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                   <p className="font-medium">{leave.employeeName} <span className="text-muted">{leave.employeeCode}</span></p>
@@ -145,6 +149,13 @@ export default function LeavesPage() {
             ))}
           </div>
         )}
+        <div className="flex items-center justify-between border-t border-line px-4 py-3 text-sm">
+          <span className="text-muted">{visible.length} requests</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+            <Button size="sm" variant="secondary" disabled={currentPage + 1 >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+          </div>
+        </div>
       </Card>
       <Dialog open={Boolean(decision)} onClose={() => setDecision(null)} title="Review leave" description={decision ? `${decision.employeeName} · ${leaveLabel(decision.type)}` : ""}>
         <form className="space-y-3" onSubmit={(event) => {
@@ -176,10 +187,11 @@ export default function LeavesPage() {
           event.preventDefault();
           if (saving) return;
           const form = new FormData(event.currentTarget);
+          const requestKey = crypto.randomUUID();
           const halfSession = String(form.get("halfSession") || "full");
           setSaving(true);
           try {
-            await postJson("/api/leaves", { employeeId: form.get("employeeId"), type: form.get("type"), startDate: form.get("startDate"), endDate: form.get("endDate"), reason: form.get("reason"), halfDay: halfSession !== "full", halfSession });
+            await postJson("/api/leaves", { employeeId: form.get("employeeId"), type: form.get("type"), startDate: form.get("startDate"), endDate: form.get("endDate"), reason: form.get("reason"), halfDay: halfSession !== "full", halfSession, clientRequestId: requestKey });
             toast.success("Leave request filed");
             setApplyOpen(false);
             await reload();

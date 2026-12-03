@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EmployeeForm } from "@/components/employee-form";
 import { SalaryPanel } from "@/components/salary-panel";
@@ -48,6 +48,7 @@ export default function EmployeeProfilePage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [documentToRemove, setDocumentToRemove] = useState<EmployeeDocument | null>(null);
   const [uploading, setUploading] = useState(false);
+  const uploadLock = useRef(false);
   const employee = data?.employee;
 
   async function save(values: EmployeeInput, files: { file: File; kind: string }[], photo: File | null) {
@@ -120,7 +121,7 @@ export default function EmployeeProfilePage() {
       </Card>
       <div className="flex gap-2 overflow-x-auto pb-1">
         {(["overview", "personal", "employment", "attendance", "leave", "salary", "documents", "account", "edit"] as const).map((item) => (
-          <button key={item} onClick={() => setTab(item)} className={`shrink-0 rounded-full px-4 py-2 text-sm capitalize ${tab === item ? "bg-brand text-white" : "bg-card text-muted ring-1 ring-line"}`}>{item}</button>
+          <button key={item} onClick={() => setTab(item)} className={`shrink-0 rounded-full px-4 py-2 text-sm capitalize ${tab === item ? "bg-brand-fill text-white" : "bg-card text-muted ring-1 ring-line"}`}>{item}</button>
         ))}
       </div>
       {tab === "overview" ? (
@@ -237,6 +238,8 @@ export default function EmployeeProfilePage() {
             if (!(file instanceof File) || file.size === 0) { toast.error("Choose a PDF or image."); return; }
             const problem = documentFileProblem(file);
             if (problem) { toast.error(problem); return; }
+            if (uploadLock.current) return;
+            uploadLock.current = true;
             form.set("kind", String(form.get("kind") || "other"));
             setUploading(true);
             try {
@@ -247,6 +250,7 @@ export default function EmployeeProfilePage() {
             } catch (error) {
               toast.error(error instanceof Error ? error.message : "Could not upload the document.");
             } finally {
+              uploadLock.current = false;
               setUploading(false);
             }
           }}>

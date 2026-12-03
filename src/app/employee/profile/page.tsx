@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { ChangePasswordForm } from "@/components/change-password-form";
@@ -21,6 +21,7 @@ export default function EmployeeProfilePage() {
   const [formKey, setFormKey] = useState(0);
   const documents = useApiData<{ items: EmployeeDocument[] }>(user?.employeeId ? `/api/employees/${user.employeeId}/documents` : null);
   const [uploading, setUploading] = useState(false);
+  const uploadLock = useRef(false);
   const employee = data?.employee;
 
   return (
@@ -98,6 +99,8 @@ export default function EmployeeProfilePage() {
               ["Employment type", EMPLOYMENT_LABELS[employee.employmentType]],
               ["Status", employee.status.replace(/^./, (letter) => letter.toUpperCase())],
               ["Reporting manager", employee.reportingManagerName || "—"],
+              ["Work location", employee.workLocation || "—"],
+              ["Category", employee.employeeCategory || "—"],
               ["Shift", employee.shiftName || "—"],
             ].map(([label, value]) => (
               <div key={label}><dt className="text-muted">{label}</dt><dd className="mt-1 font-medium">{value}</dd></div>
@@ -117,6 +120,8 @@ export default function EmployeeProfilePage() {
           if (!(file instanceof File) || file.size === 0) { toast.error("Choose a PDF or image."); return; }
           const problem = documentFileProblem(file);
           if (problem) { toast.error(problem); return; }
+          if (uploadLock.current) return;
+          uploadLock.current = true;
           setUploading(true);
           try {
             await api(`/api/employees/${user.employeeId}/documents`, { method: "POST", body: form });
@@ -126,6 +131,7 @@ export default function EmployeeProfilePage() {
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not upload the document.");
           } finally {
+            uploadLock.current = false;
             setUploading(false);
           }
         }}>

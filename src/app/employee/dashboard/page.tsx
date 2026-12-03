@@ -80,7 +80,7 @@ export default function EmployeeDashboard() {
         <StatCard label="Half days" value={data.month.halfDay} icon={Timer} tone="bg-orange-50 text-orange-700" />
         <StatCard label="Absent days" value={data.month.absent} icon={UserX} tone="bg-rose-50 text-rose-700" />
         <StatCard label="Leave days" value={data.month.leave} icon={Palmtree} tone="bg-sky-50 text-sky-700" />
-        <StatCard label="Attendance" value={`${data.month.attendancePercentage}%`} icon={Percent} tone="bg-brand-soft text-brand-ink" />
+        <StatCard label="Attendance" value={data.month.present + data.month.late + data.month.halfDay + data.month.absent === 0 ? "—" : `${data.month.attendancePercentage}%`} icon={Percent} tone="bg-brand-soft text-brand-ink" hint="Present, late, and half day, divided by those plus absent. An open punch is not included until the day is classified." />
         <StatCard label="Hours this month" value={formatMinutes(data.month.workMinutes)} icon={Clock3} tone="bg-sky-50 text-sky-700" />
         <StatCard label="Leave remaining" value={data.month.remainingLeave} icon={Clock3} tone="bg-violet-50 text-violet-700" />
       </div>
@@ -88,7 +88,7 @@ export default function EmployeeDashboard() {
         <Card className="p-5"><h2 className="font-semibold">Upcoming holidays</h2><div className="mt-3 space-y-2 text-sm">{(data.upcomingHolidays?.length ?? 0) === 0 ? <p className="text-muted">No holiday in the next 30 days.</p> : data.upcomingHolidays?.map((item) => <p key={item.date}>{item.name} · {formatCompanyDate(item.date)}</p>)}</div></Card>
         <Card className="p-5">
           <h2 className="font-semibold">Latest payslip</h2>
-          {data.payslip ? <p className="mt-3 text-sm">{data.payslip.period} · net {rupees(data.payslip.net)} · {data.payslip.status === "PAID" ? "Paid" : "Published"}</p> : <p className="mt-3 text-sm text-muted">A payslip appears after payroll is finalized.</p>}
+          {data.payslip ? <p className="mt-3 text-sm">{data.payslip.period} · net {rupees(data.payslip.net)} · {data.payslip.status === "PAID" ? "Paid" : "Finalized"}</p> : <p className="mt-3 text-sm text-muted">A payslip appears after payroll is finalized.</p>}
           <p className="mt-2 text-sm text-muted">{data.pendingLeave ? `${data.pendingLeave} leave request${data.pendingLeave === 1 ? "" : "s"} waiting on HR.` : "No leave request is waiting on HR."}</p>
           {data.upcomingShift ? <p className="mt-2 text-sm text-muted">Next shift: {data.upcomingShift.name} from {formatCompanyDate(data.upcomingShift.date)}, {data.upcomingShift.startTime}–{data.upcomingShift.endTime}.</p> : null}
           <Link href="/employee/payslips" className="mt-3 inline-block text-sm text-brand">Open payslips</Link>
@@ -164,7 +164,7 @@ export default function EmployeeDashboard() {
             <div className="mt-3 space-y-3">
               {data.announcements.length === 0 ? <p className="text-sm text-muted">Nothing new from HR.</p> : data.announcements.map((item) => (
                 <div key={item.id}>
-                  <p className="text-sm font-medium">{item.title} {item.pinned ? <span className="text-xs text-amber-600">Priority</span> : null}</p>
+                  <Link href={`/employee/announcements/${item.id}`} className="text-sm font-medium">{item.title} {item.pinned ? <span className="text-xs text-amber-600">Priority</span> : null}</Link>
                   <p className="text-xs text-muted">{item.body}</p>
                   <p className="text-xs text-muted">{item.createdAt ? formatCompanyDate(item.createdAt.slice(0, 10)) : ""}</p>
                 </div>

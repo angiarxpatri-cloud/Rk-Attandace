@@ -7,11 +7,11 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const buttonStyles = cva(
-  "inline-flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-app disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        primary: "bg-brand text-white shadow-sm shadow-brand/25 hover:brightness-95",
+        primary: "bg-brand-fill text-white shadow-sm shadow-brand/25 hover:brightness-95",
         secondary: "border border-line bg-card text-ink hover:bg-slate-50 dark:hover:bg-white/5",
         ghost: "text-ink hover:bg-slate-100 dark:hover:bg-white/5",
         danger: "bg-rose-600 text-white hover:bg-rose-500",
@@ -88,6 +88,20 @@ const badgeTones: Record<string, string> = {
   terminated: "bg-rose-50 text-rose-700 ring-rose-600/15 dark:bg-rose-500/10 dark:text-rose-300",
   upcoming: "bg-slate-100 text-slate-500 ring-slate-500/10 dark:bg-white/5 dark:text-slate-400",
   empty: "bg-slate-100 text-slate-500 ring-slate-500/10 dark:bg-white/5 dark:text-slate-400",
+  draft: "bg-slate-100 text-slate-600 ring-slate-500/10 dark:bg-white/5 dark:text-slate-300",
+  published: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
+  on_hold: "bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-500/10 dark:text-amber-300",
+  closed: "bg-slate-100 text-slate-600 ring-slate-500/10 dark:bg-white/5 dark:text-slate-300",
+  archived: "bg-slate-100 text-slate-500 ring-slate-500/10 dark:bg-white/5 dark:text-slate-400",
+  shortlisted: "bg-sky-50 text-sky-800 ring-sky-600/15 dark:bg-sky-500/10 dark:text-sky-200",
+  selected: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
+  joined: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
+  new: "bg-indigo-50 text-indigo-700 ring-indigo-600/15 dark:bg-indigo-500/10 dark:text-indigo-200",
+  paused: "bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-500/10 dark:text-amber-300",
+  completed: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
+  finalized: "bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300",
+  returned: "bg-amber-50 text-amber-800 ring-amber-600/15 dark:bg-amber-500/10 dark:text-amber-300",
+  submitted: "bg-sky-50 text-sky-800 ring-sky-600/15 dark:bg-sky-500/10 dark:text-sky-200",
 };
 
 export function StatusBadge({ value, label }: { value: string; label?: string }) {
@@ -102,7 +116,7 @@ export function Avatar({ name, src, className }: { name: string; src?: string; c
   const letters = name.split(" ").slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("") || "•";
   if (src) return <img src={src} alt="" className={cn("h-10 w-10 rounded-full object-cover ring-2 ring-white dark:ring-white/10", className)} />;
   return (
-    <span className={cn("grid h-10 w-10 place-items-center rounded-full bg-brand text-xs font-semibold text-white", className)}>
+    <span className={cn("grid h-10 w-10 place-items-center rounded-full bg-brand-fill text-xs font-semibold text-white", className)}>
       {letters}
     </span>
   );
@@ -145,13 +159,32 @@ export function Dialog({ open, title, description, onClose, children, wide }: { 
   }, [onClose]);
   useEffect(() => {
     if (!open) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     panelRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
+      if (event.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab" || !panelRef.current) return;
+      const items = [...panelRef.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")];
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === panelRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
+      document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKey);
       previous?.focus();
     };

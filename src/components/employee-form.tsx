@@ -37,6 +37,7 @@ const STEPS = ["Personal", "Employment", "Account", "Documents", "Review"];
 
 export function EmployeeForm({
   initial,
+  seed,
   departments,
   designations,
   shifts,
@@ -46,6 +47,7 @@ export function EmployeeForm({
   onCancel,
 }: {
   initial?: Employee;
+  seed?: Partial<EmployeeInput>;
   departments: Department[];
   designations: Designation[];
   shifts: Shift[];
@@ -79,7 +81,7 @@ export function EmployeeForm({
     workLocation: initial.workLocation,
     probationMonths: initial.probationMonths,
     loginEnabled: initial.loginEnabled,
-  } : empty);
+  } : { ...empty, ...seed });
   const [documents, setDocuments] = useState<{ file: File; kind: string }[]>([]);
   const [photo, setPhoto] = useState<File | null>(null);
   const [pending, setPending] = useState(false);
@@ -116,7 +118,7 @@ export function EmployeeForm({
     }}>
       <div className="mb-6 flex flex-wrap gap-2">
         {STEPS.map((label, index) => (
-          <button type="button" key={label} aria-current={step === index ? "step" : undefined} onClick={() => { const problem = validate(step); if (index > step && problem) { setError(problem); return; } setError(""); setStep(index); }} className={`rounded-full px-3 py-1.5 text-sm ${step === index ? "bg-brand text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"}`}>
+          <button type="button" key={label} aria-current={step === index ? "step" : undefined} onClick={() => { const problem = validate(step); if (index > step && problem) { setError(problem); return; } setError(""); setStep(index); }} className={`rounded-full px-3 py-1.5 text-sm ${step === index ? "bg-brand-fill text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"}`}>
             {index + 1}. {label}
           </button>
         ))}
@@ -194,7 +196,7 @@ export function EmployeeForm({
             <div className="flex flex-wrap gap-2">
               {WEEKDAYS.map((day, index) => {
                 const selected = values.weeklyOff.includes(index);
-                return <button type="button" key={day} aria-pressed={selected} onClick={() => set("weeklyOff", selected ? values.weeklyOff.filter((item) => item !== index) : [...values.weeklyOff, index])} className={`rounded-full px-3 py-1.5 text-sm ${selected ? "bg-brand text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"}`}>{day}</button>;
+                return <button type="button" key={day} aria-pressed={selected} onClick={() => set("weeklyOff", selected ? values.weeklyOff.filter((item) => item !== index) : [...values.weeklyOff, index])} className={`rounded-full px-3 py-1.5 text-sm ${selected ? "bg-brand-fill text-white" : "bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"}`}>{day}</button>;
               })}
             </div>
           </div>

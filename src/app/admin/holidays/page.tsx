@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select } from "@/components/ui";
@@ -18,6 +18,7 @@ export default function HolidaysPage() {
   const [year, setYear] = useState("");
   const [month, setMonth] = useState("");
   const [query, setQuery] = useState("");
+  const saving = useRef(false);
   const today = data?.today ?? "";
   const selectedYear = year || today.slice(0, 4);
   const selectedMonth = month || today.slice(0, 7);
@@ -40,9 +41,10 @@ export default function HolidaysPage() {
     return !needle || holiday.name.toLowerCase().includes(needle);
   }), [data?.items, query, selectedYear]);
   const dated = visible.map((holiday) => ({ ...holiday, occurs: holidayOccurrence(holiday, selectedYear) }));
+  const inYear = dated.filter((holiday) => holiday.occurs);
   const monthStart = `${selectedMonth}-01`;
-  const monthEnd = addDays(shiftMonths(monthStart, 1), -1);
-  const upcoming = dated.filter((holiday) => today && holiday.occurs >= today).sort((a, b) => a.occurs.localeCompare(b.occurs));
+  const monthEnd = /^\d{4}-\d{2}-\d{2}$/.test(monthStart) ? addDays(shiftMonths(monthStart, 1), -1) : "";
+  const upcoming = inYear.filter((holiday) => today && holiday.occurs >= today).sort((a, b) => a.occurs.localeCompare(b.occurs));
   const locked = editing?.id ? holidayObserved(editing, today) : false;
 
   return (
@@ -50,9 +52,9 @@ export default function HolidaysPage() {
       <PageHeader eyebrow="Time" title="Holidays" description="Company and department holidays. A yearly holiday keeps the same month and day. Past dates stay in place so attendance is not rewritten." actions={<Button onClick={() => setEditing({ id: "", date: "", name: "", scope: "all", departmentId: "", recurring: false })}>Add holiday</Button>} />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
-          ["In this year", dated.length],
+          ["In this year", inYear.length],
           ["Upcoming", upcoming.length],
-          ["Already applied", dated.filter((holiday) => today && holiday.occurs < today).length],
+          ["Already applied", inYear.filter((holiday) => today && holiday.occurs < today).length],
           ["Next", upcoming[0] ? upcoming[0].name : "None"],
         ].map(([label, value]) => <Card key={String(label)} className="p-4"><p className="text-xs uppercase text-muted">{label}</p><p className="mt-2 text-2xl font-semibold">{loading ? "…" : value}</p></Card>)}
       </div>
@@ -63,17 +65,18 @@ export default function HolidaysPage() {
         </Card>
         <Card className="p-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-semibold">{formatCompanyDate(monthStart)}</h2>
+            <h2 className="font-semibold">{/^\d{4}-\d{2}$/.test(selectedMonth) ? formatCompanyDate(monthStart) : "Calendar"}</h2>
             <div className="flex gap-2">
-              <Button size="sm" variant="secondary" onClick={() => { const next = shiftMonths(monthStart, -1).slice(0, 7); setMonth(next); setYear(next.slice(0, 4)); }}>Previous</Button>
-              <Button size="sm" variant="secondary" onClick={() => { const next = shiftMonths(monthStart, 1).slice(0, 7); setMonth(next); setYear(next.slice(0, 4)); }}>Next</Button>
+              <Button size="sm" variant="secondary" disabled={!/^\d{4}-\d{2}$/.test(selectedMonth)} onClick={() => { const next = shiftMonths(monthStart, -1).slice(0, 7); setMonth(next); setYear(next.slice(0, 4)); }}>Previous</Button>
+              <Button size="sm" variant="secondary" disabled={!/^\d{4}-\d{2}$/.test(selectedMonth)} onClick={() => { const next = shiftMonths(monthStart, 1).slice(0, 7); setMonth(next); setYear(next.slice(0, 4)); }}>Next</Button>
             </div>
           </div>
+          {/^\d{4}-\d{2}$/.test(selectedMonth) ? <>
           <div className="mt-3 grid grid-cols-7 gap-1 text-center text-xs text-muted">{["S", "M", "T", "W", "T", "F", "S"].map((day, index) => <div key={`${day}${index}`}>{day}</div>)}</div>
           <div className="mt-1 grid grid-cols-7 gap-1">
             {Array.from({ length: weekdayFromDateString(monthStart) }).map((_, index) => <div key={index} />)}
             {eachDate(monthStart, monthEnd).map((date) => {
-              const day = dated.filter((holiday) => holiday.occurs === date);
+              const day = inYear.filter((holiday) => holiday.occurs === date);
               return (
                 <div key={date} className="min-h-16 rounded-lg border border-line p-1 text-xs">
                   <p>{date.slice(-2)}</p>
@@ -82,6 +85,7 @@ export default function HolidaysPage() {
               );
             })}
           </div>
+          </> : <p className="mt-3 text-sm text-muted">Loading the calendar…</p>}
         </Card>
       </div>
       <Card>
@@ -91,7 +95,7 @@ export default function HolidaysPage() {
               <div key={holiday.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="font-medium">{holiday.name}</p>
-                  <p className="text-sm text-muted">{formatCompanyDate(holiday.occurs)} · {holiday.scope === "department" ? names.get(holiday.departmentId) || "One department" : "Whole company"}{holiday.recurring ? " · Repeats yearly" : ""}</p>
+                  <p className="text-sm text-muted">{holiday.occurs ? formatCompanyDate(holiday.occurs) : `Does not fall in ${selectedYear}`} · {holiday.scope === "department" ? names.get(holiday.departmentId) || "One department" : "Whole company"}{holiday.recurring ? " · Repeats yearly" : ""}</p>
                 </div>
                 <div className="flex gap-2">
                   <Button size="sm" variant="secondary" onClick={() => setEditing(holiday)}>Edit</Button>
@@ -115,6 +119,8 @@ export default function HolidaysPage() {
         {editing ? (
           <form className="space-y-3" onSubmit={async (event) => {
             event.preventDefault();
+            if (saving.current) return;
+            saving.current = true;
             const form = new FormData(event.currentTarget);
             const payload = { date: form.get("date"), name: form.get("name"), scope: form.get("scope"), departmentId: form.get("scope") === "department" ? form.get("departmentId") || "" : "", recurring: form.get("recurring") === "on" };
             try {
@@ -125,6 +131,8 @@ export default function HolidaysPage() {
               await reload();
             } catch (caught) {
               toast.error(caught instanceof Error ? caught.message : "Could not save the holiday.");
+            } finally {
+              saving.current = false;
             }
           }}>
             <Field label="Name"><Input name="name" defaultValue={editing.name} required /></Field>

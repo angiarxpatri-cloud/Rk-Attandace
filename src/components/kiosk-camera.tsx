@@ -1,17 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { facePresenceResult } from "@/lib/kiosk-flow";
 
 export function KioskCamera({
   onCapture,
   onError,
+  requireFace = false,
 }: {
   onCapture: (image: string) => void;
   onError: (message: string) => void;
+  requireFace?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const capturing = useRef(false);
   const [notice, setNotice] = useState("");
+  const [blocked, setBlocked] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,6 +44,12 @@ export function KioskCamera({
       if (!navigator.mediaDevices?.getUserMedia) {
         onError("This browser has no camera. Open the kiosk in Chrome on the Android device.");
         return;
+      }
+      const detectorAvailable = typeof (window as Window & { FaceDetector?: unknown }).FaceDetector === "function";
+      const support = facePresenceResult({ required: requireFace, detectorAvailable, faceCount: detectorAvailable ? 1 : null });
+      if (!support.accept) {
+        setBlocked(true);
+        setNotice(support.message);
       }
       let late: MediaStream | null = null;
       const timeout = window.setTimeout(() => {
@@ -80,10 +91,12 @@ export function KioskCamera({
       stop(streamRef.current);
       streamRef.current = null;
     };
-  }, [onError]);
+  }, [onError, requireFace]);
 
-  function capture() {
+  async function capture() {
+    if (capturing.current) return;
     const video = videoRef.current;
+    if (blocked) return;
     if (!video || !video.videoWidth) {
       setNotice("The preview is still starting. Wait a moment, then capture.");
       return;
@@ -98,8 +111,29 @@ export function KioskCamera({
       return;
     }
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    setNotice("");
-    onCapture(canvas.toDataURL("image/jpeg", 0.82));
+    capturing.current = true;
+    try {
+      if (requireFace) {
+        const Detector = (window as Window & { FaceDetector?: new () => { detect: (image: CanvasImageSource) => Promise<unknown[]> } }).FaceDetector;
+        let faceCount: number | null = null;
+        if (typeof Detector === "function") {
+          try {
+            faceCount = (await new Detector().detect(canvas)).length;
+          } catch {
+            faceCount = null;
+          }
+        }
+        const decision = facePresenceResult({ required: true, detectorAvailable: typeof Detector === "function", faceCount });
+        if (!decision.accept) {
+          setNotice(decision.message);
+          return;
+        }
+      }
+      setNotice("");
+      onCapture(canvas.toDataURL("image/jpeg", 0.82));
+    } finally {
+      capturing.current = false;
+    }
   }
 
   return (
@@ -109,7 +143,7 @@ export function KioskCamera({
         <div className="pointer-events-none absolute inset-8 rounded-[40%] border-2 border-white/70" />
       </div>
       {notice ? <p className="mt-3 text-center text-sm text-amber-200">{notice}</p> : <p className="mt-3 text-center text-sm text-slate-300">Look at the front camera, then capture one selfie.</p>}
-      <button type="button" onClick={capture} className="mt-4 h-16 w-full rounded-2xl bg-white text-lg font-medium text-slate-900">Capture selfie</button>
+      <button type="button" disabled={blocked} onClick={() => void capture()} className="mt-4 h-16 w-full rounded-2xl bg-white text-lg font-medium text-slate-900 disabled:opacity-40">Capture selfie</button>
     </div>
   );
 }

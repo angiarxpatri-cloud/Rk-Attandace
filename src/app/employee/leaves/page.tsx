@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge, Textarea } from "@/components/ui";
@@ -16,6 +16,8 @@ export default function EmployeeLeavesPage() {
   const settings = useApiData<{ settings: { employeeCanCancelApproved: boolean } }>("/api/settings");
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState<FormData | null>(null);
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [typeCode, setTypeCode] = useState("");
   const types = data?.types?.filter((type) => type) ?? [];
   const selectedType = types.find((type) => type.code === typeCode) ?? types[0];
@@ -23,6 +25,9 @@ export default function EmployeeLeavesPage() {
   const remaining = balances ? (["casual", "sick", "earned"] as const).reduce((sum, type) => sum + balances[type].allocated - balances[type].used, 0) : 0;
 
   async function submit(form: FormData) {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
     const halfSession = String(form.get("halfSession") || "full");
     try {
       const created = await postJson<{ id: string; days: number }>("/api/leaves", {
@@ -32,6 +37,7 @@ export default function EmployeeLeavesPage() {
         reason: form.get("reason"),
         halfDay: halfSession !== "full",
         halfSession,
+        clientRequestId: crypto.randomUUID(),
       });
       const file = form.get("file");
       if (file instanceof File && file.size > 0) {
@@ -53,6 +59,9 @@ export default function EmployeeLeavesPage() {
       await reload();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not submit leave.");
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
   }
 
@@ -101,7 +110,7 @@ export default function EmployeeLeavesPage() {
             <p>{String(confirming.get("reason"))}</p>
             <div className="flex gap-2">
               <Button type="button" variant="secondary" onClick={() => setConfirming(null)}>Back</Button>
-              <Button type="button" onClick={() => void submit(confirming)}>Submit</Button>
+              <Button type="button" disabled={busy} onClick={() => void submit(confirming)}>{busy ? "Submitting" : "Submit"}</Button>
             </div>
           </div>
         ) : (

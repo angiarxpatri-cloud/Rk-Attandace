@@ -6,8 +6,8 @@ import { requireDevice } from "@/lib/server/settings";
 export const DEVICE_COOKIE = "hrms_kiosk";
 export const DEVICE_MAX_AGE = 60 * 60 * 24 * 30;
 
-export async function readDeviceKey(bodyKey?: string) {
-  const key = bodyKey || (await cookies()).get(DEVICE_COOKIE)?.value;
+export async function readDeviceKey() {
+  const key = (await cookies()).get(DEVICE_COOKIE)?.value;
   if (!key) throw new ApiError(401, "Pair this terminal with the key from HR before taking attendance.");
   return key;
 }

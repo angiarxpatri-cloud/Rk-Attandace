@@ -5,12 +5,13 @@
 :root {
   --app: #f8fafc;
   --ink: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --card: #ffffff;
   --line: rgba(15, 23, 42, 0.08);
   --accent: #4f46e5;
   --navy: #111827;
   --brand: #4f46e5;
+  --brand-fill: #4f46e5;
   --brand-ink: #3730a3;
   --brand-soft: #eef2ff;
   color-scheme: light;
@@ -19,11 +20,12 @@
 .marketing {
   --app: #f8fafc;
   --ink: #0f172a;
-  --muted: #64748b;
+  --muted: #475569;
   --card: #ffffff;
   --line: rgba(15, 23, 42, 0.08);
   --accent: #4f46e5;
   --brand: #4f46e5;
+  --brand-fill: #4f46e5;
   --brand-ink: #3730a3;
   --brand-soft: #eef2ff;
   color-scheme: light;
@@ -40,6 +42,7 @@
   --accent: #818cf8;
   --navy: #0b1220;
   --brand: #818cf8;
+  --brand-fill: #4f46e5;
   --brand-ink: #c7d2fe;
   --brand-soft: rgba(129, 140, 248, 0.16);
   color-scheme: dark;
@@ -56,6 +59,7 @@
   --color-accent: var(--accent);
   --color-navy: var(--navy);
   --color-brand: var(--brand);
+  --color-brand-fill: var(--brand-fill);
   --color-brand-ink: var(--brand-ink);
   --color-brand-soft: var(--brand-soft);
 }
@@ -120,6 +124,16 @@ main table {
   border-collapse: collapse;
   text-align: left;
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.recharts-cartesian-axis-tick text,
+.recharts-polar-angle-axis-tick text {
+  fill: var(--ink) !important;
+}
+
+.recharts-legend-item-text {
+  color: var(--ink) !important;
 }
 
 main table th,

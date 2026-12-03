@@ -3,7 +3,9 @@ import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
 import { HR_ROLES } from "@/types";
 import { requireUser } from "@/lib/server/auth";
-import { withApi } from "@/lib/server/http";
+import { ApiError, withApi } from "@/lib/server/http";
+import { sheetValue } from "@/lib/sheet-value";
+import { audit } from "@/lib/server/audit";
 import { buildReport } from "@/lib/server/insights";
 import { getSettings } from "@/lib/server/settings";
 import { formatCompanyDateTime } from "@/lib/time";
@@ -26,13 +28,14 @@ async function xlsx(table: ReportTable, generatedAt: string) {
   sheet.addRow([table.title]);
   sheet.addRow([`Generated ${generatedAt}`]);
   sheet.addRow(table.columns);
-  table.rows.forEach((row) => sheet.addRow(row));
+  table.rows.forEach((row) => sheet.addRow(row.map((cell) => sheetValue(cell))));
   sheet.getRow(3).font = { bold: true };
   table.columns.forEach((column, index) => {
     const width = Math.min(42, Math.max(12, column.length + 4));
     const sheetColumn = sheet.getColumn(index + 1);
     sheetColumn.width = width;
   });
+  sheet.views = [{ state: "frozen", ySplit: 3 }];
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer);
 }
@@ -40,7 +43,7 @@ async function xlsx(table: ReportTable, generatedAt: string) {
 function pdf(table: ReportTable, companyName: string, generatedAt: string) {
   const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
   doc.setFontSize(11);
-  doc.text(companyName || "RK Life Care Inc", 40, 28);
+  doc.text(companyName || "Company", 40, 28);
   doc.setFontSize(14);
   doc.text(table.title, 40, 48);
   doc.setFontSize(9);
@@ -95,8 +98,16 @@ export async function GET(request: Request) {
     const settings = await getSettings();
     const table = present(await buildReport(actor, url), url, formatCompanyDateTime(new Date().toISOString(), settings.timezone));
     const format = url.searchParams.get("format") || "json";
-    const filename = `${table.filename}.${format === "xlsx" ? "xlsx" : format === "pdf" ? "pdf" : "csv"}`;
+    if (!["json", "csv", "pdf", "xlsx"].includes(format)) throw new ApiError(400, "Choose CSV, Excel, or PDF.");
+    const filename = `${table.filename.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "report"}.${format === "json" ? "csv" : format}`;
     if (format === "json") return Response.json({ ...table, preview: true });
+    await audit(actor, {
+      action: "report.export",
+      module: "reports",
+      entity: "reports",
+      entityId: url.searchParams.get("type") || "daily",
+      summary: `Exported ${table.total} ${format} rows for ${table.title}.`,
+    });
     if (format === "csv") {
       return new Response(csv(table, table.generatedAt), {
         headers: {

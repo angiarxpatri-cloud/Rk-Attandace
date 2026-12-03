@@ -4,6 +4,7 @@ import { adminDb } from "@/lib/firebase/admin";
 import type { CompanySettings, EmploymentType, SessionUser } from "@/types";
 import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
+import { holidayApplies, type HolidayDate } from "@/lib/holiday";
 import { getSettings } from "@/lib/server/settings";
 
 export type LeaveTypePolicy = {
@@ -114,10 +115,9 @@ export async function saveLeaveType(actor: SessionUser, id: string, input: Omit<
 }
 
 export function holidayOn(rules: HolidayRule[], departmentId: string, date: string) {
-  const monthDay = date.slice(5);
   return rules.some((rule) => {
-    const matches = rule.recurring ? rule.date.slice(5) === monthDay : rule.date === date;
-    if (!matches) return false;
+    const candidate: HolidayDate = { date: rule.date, scope: rule.scope, departmentId: rule.departmentId, recurring: rule.recurring };
+    if (!holidayApplies(candidate, date)) return false;
     return rule.scope === "department" ? rule.departmentId === departmentId : true;
   });
 }

@@ -81,7 +81,11 @@ async function respond(columns: string[], rows: unknown[][], format: string) {
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Payroll");
     sheet.addRow(columns);
-    rows.forEach((row) => sheet.addRow(row));
+    rows.forEach((row) => sheet.addRow(row.map((cell) => {
+      if (typeof cell === "number") return cell;
+      const text = String(cell ?? "");
+      return /^[=+@\t\r]/.test(text) ? `'${text}` : cell;
+    })));
     sheet.getRow(1).font = { bold: true };
     columns.forEach((column, index) => {
       sheet.getColumn(index + 1).width = Math.min(36, Math.max(12, column.length + 4));

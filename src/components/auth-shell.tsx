@@ -29,9 +29,9 @@ export function AuthShell({
             <li>A disabled account is stopped before any page opens.</li>
           </ul>
         </div>
-        <p className="p-10 text-xs text-slate-500 xl:p-14">RK LIFE CARE INC · Manufacturer & Exporter of Dry And Liquid Injections</p>
+        <p className="p-10 text-xs text-slate-400 xl:p-14">RK LIFE CARE INC · Manufacturer & Exporter of Dry And Liquid Injections</p>
       </section>
-      <section className="flex items-center justify-center bg-app px-4 py-10 sm:px-6">
+      <main className="flex items-center justify-center bg-app px-4 py-10 sm:px-6">
         <div className="w-full max-w-md">
           <BrandLogo className="mb-8 h-12 lg:hidden" />
           <div className="rounded-3xl border border-line bg-card p-6 shadow-[0_16px_40px_rgba(15,23,42,0.06)] sm:p-8">
@@ -41,7 +41,7 @@ export function AuthShell({
           </div>
           {footer ? <div className="mt-4 text-sm text-muted">{footer}</div> : null}
         </div>
-      </section>
+      </main>
     </div>
   );
 }

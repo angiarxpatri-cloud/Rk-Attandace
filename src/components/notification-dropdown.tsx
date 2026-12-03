@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { api, patchJson } from "@/lib/api";
 import { firebaseDb, isFirebaseConfigured } from "@/lib/firebase/client";
-import { cn } from "@/lib/utils";
+import { cn, internalPath } from "@/lib/utils";
 import type { AppNotification } from "@/types";
 
 export function NotificationDropdown() {
@@ -20,7 +20,8 @@ export function NotificationDropdown() {
   const [notes, setNotes] = useState<{ items: AppNotification[]; unread: number }>({ items: [], unread: 0 });
 
   useEffect(() => {
-    if (!user || !isFirebaseConfigured()) {
+    if (!user) return;
+    if (!isFirebaseConfigured()) {
       api<{ items: AppNotification[]; unread: number }>("/api/notifications").then(setNotes).catch(() => undefined);
       return;
     }
@@ -31,7 +32,7 @@ export function NotificationDropdown() {
         const created = data.createdAt && typeof data.createdAt.toDate === "function" ? data.createdAt.toDate().toISOString() : null;
         return { id: doc.id, userId: user.uid, title: String(data.title ?? ""), body: String(data.body ?? ""), type: String(data.type ?? ""), href: String(data.href ?? ""), read: data.read === true, createdAt: created };
       });
-      setNotes((current) => ({ items, unread: Math.max(current.unread, items.filter((item) => !item.read).length) }));
+      setNotes({ items, unread: items.filter((item) => !item.read).length });
       api<{ unread: number }>("/api/notifications").then((data) => setNotes((current) => ({ ...current, unread: data.unread }))).catch(() => undefined);
     }, () => {
       api<{ items: AppNotification[]; unread: number }>("/api/notifications").then(setNotes).catch(() => undefined);
@@ -60,7 +61,7 @@ export function NotificationDropdown() {
     <div className="relative" ref={panel}>
       <button className="relative grid h-10 w-10 place-items-center rounded-xl border border-line bg-card" aria-label="Notifications" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <Bell className="h-4 w-4" />
-        {notes.unread ? <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-brand px-1 text-[10px] text-white">{notes.unread}</span> : null}
+        {user && notes.unread ? <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-brand-fill px-1 text-[10px] text-white">{notes.unread > 99 ? "99+" : notes.unread}</span> : null}
       </button>
       {open ? (
         <div className="absolute right-0 z-40 mt-2 w-[min(20rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl border border-line bg-card shadow-xl">
@@ -72,8 +73,8 @@ export function NotificationDropdown() {
             </div>
           </div>
           <div className="max-h-80 overflow-auto">
-            {notes.items.length === 0 ? <p className="px-3 py-6 text-sm text-muted">You are all caught up.</p> : notes.items.map((note) => (
-              <button key={note.id} className="block w-full px-3 py-3 text-left hover:bg-slate-50 dark:hover:bg-white/5" onClick={() => { mark(note.id).catch(() => undefined); if (note.href) router.push(note.href); setOpen(false); }}>
+            {!user || notes.items.length === 0 ? <p className="px-3 py-6 text-sm text-muted">You are all caught up.</p> : notes.items.map((note) => (
+              <button key={note.id} className="block w-full px-3 py-3 text-left hover:bg-slate-50 dark:hover:bg-white/5" onClick={() => { mark(note.id).catch(() => undefined); const href = internalPath(note.href); if (href && (user?.role !== "employee" || href.startsWith("/employee/"))) router.push(href); setOpen(false); }}>
                 <p className={cn("text-sm", note.read ? "text-muted" : "font-medium")}>{note.title}</p>
                 <p className="mt-0.5 line-clamp-2 text-xs text-muted">{note.body}</p>
               </button>

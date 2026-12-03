@@ -85,7 +85,7 @@ The provider must respond with:
 
 If either boolean is false, the punch is rejected and nothing is written to attendance. The provider choice lives in server environment variables, not in the browser.
 
-On browsers that implement `FaceDetector`, the kiosk can also refuse a frame with no visible face. That check only confirms a face is in the picture. It is not recognition.
+When company settings require a face in the frame, browsers that implement `FaceDetector` refuse a capture with no detected face. Other browsers still allow the capture. The check only looks for a face in the picture. It is not recognition, and the company setting is off unless an administrator turns it on.
 
 ## Security model
 
@@ -94,7 +94,7 @@ On browsers that implement `FaceDetector`, the kiosk can also refuse a frame wit
 - Kiosk punches require a kiosk, HR, or super-admin session plus a registered device key.
 - One attendance document per employee per company date. The transaction rejects a second completed punch.
 - Manual corrections are labeled as manual. They are not described as biometric verification.
-- Profile photos and selfies are stored in Cloud Storage. The saved URL contains an unguessable download token so the kiosk can show the image. Treat those URLs as sensitive.
+- Profile photos and attendance selfies are stored in Cloud Storage. Client access to attendance evidence and employee documents is denied. The app opens them with short-lived signed links. Treat those links as sensitive.
 
 ## Deployment
 

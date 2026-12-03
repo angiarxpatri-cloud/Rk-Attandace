@@ -1,16 +1,18 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { jsPDF } from "jspdf";
 import { adminDb } from "@/lib/firebase/admin";
+import { payrollCalculationClaim, payrollStatusStep } from "@/lib/payroll-lock";
 import { addDays, companyBusinessDate, companyToday, eachDate, shiftMonths, weekdayFromDateString } from "@/lib/time";
 import type { SessionUser } from "@/types";
-import { audit } from "@/lib/server/audit";
+import { audit, stageAudit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
 import { iso, mapAttendance, mapEmployee, mapLeave, mapShift } from "@/lib/server/mappers";
 import { notifyUser } from "@/lib/server/notify";
 import { holidayOn, mapHoliday, shiftIdOn, type HolidayRule, type ShiftAssignmentRecord, mapAssignment } from "@/lib/server/policies";
 import { getSettings } from "@/lib/server/settings";
-import { creditPayrollDay, leaveCountsAsUnpaid, priceStructure, structureEffectiveOn } from "@/lib/payroll-math";
+import { assemblePayroll, creditPayrollDay, leaveCountsAsUnpaid, paidWeeklyOff, payrollDivisor, payrollFactor, priceStructure, structureEffectiveOn, type PayrollAdjustment } from "@/lib/payroll-math";
 import { signedReadUrl, uploadPrivate } from "@/lib/server/storage";
 
 export type SalaryComponent = {
@@ -67,6 +69,12 @@ function money(value: number) {
 
 function monthEnd(period: string) {
   return addDays(shiftMonths(`${period}-01`, 1), -1);
+}
+
+function payDateFor(period: string, payDay: number) {
+  const last = Number(monthEnd(period).slice(8));
+  const day = Math.min(Math.max(1, Math.floor(payDay) || 1), last);
+  return `${period}-${String(day).padStart(2, "0")}`;
 }
 
 export function assertPeriod(period: string) {
@@ -281,14 +289,6 @@ export function amountInWords(value: number) {
   return `${rupeeWords} rupees${paise ? ` and ${wordsUnder1000(paise)} paise` : ""} only`;
 }
 
-async function lockedRun(period: string) {
-  const snap = await adminDb().collection("payrollRuns").doc(period).get();
-  const status = String(snap.data()?.status ?? "");
-  if (LOCKED.has(status)) throw new ApiError(409, "This payroll month is locked. Finalized figures are not recalculated.");
-  if (status === "PENDING_APPROVAL" || status === "APPROVED") throw new ApiError(409, "Reopen this payroll month before calculating it again.");
-  return snap;
-}
-
 type PayrollWrite = { ref: FirebaseFirestore.DocumentReference; data?: FirebaseFirestore.DocumentData; delete?: boolean };
 
 async function commitWrites(writes: PayrollWrite[]) {
@@ -305,13 +305,45 @@ async function commitWrites(writes: PayrollWrite[]) {
 export async function calculatePayroll(actor: SessionUser, periodInput: string) {
   payrollActor(actor);
   const period = assertPeriod(periodInput);
-  await lockedRun(period);
+  const run = adminDb().collection("payrollRuns").doc(period);
+  const nonce = randomUUID();
+  await adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(run);
+    const data = snap.data() ?? {};
+    const verdict = payrollCalculationClaim({
+      status: String(data.status ?? ""),
+      calculating: data.calculating === true,
+      startedAtMs: Number(data.calculationStartedAtMs ?? 0),
+      now: Date.now(),
+    });
+    if (verdict === "locked") throw new ApiError(409, "This payroll month is locked. Finalized figures are not recalculated.");
+    if (verdict === "reopen") throw new ApiError(409, "Reopen this payroll month before calculating it again.");
+    if (verdict === "busy") throw new ApiError(409, "Payroll calculation is already running for this month.");
+    tx.set(run, {
+      calculating: true,
+      calculationNonce: nonce,
+      calculationStartedAtMs: Date.now(),
+      status: String(data.status || "DRAFT"),
+      locked: false,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+  try {
+    await calculatePayrollBody(actor, period, run, nonce);
+  } catch (error) {
+    const snap = await run.get();
+    if (String(snap.data()?.calculationNonce) === nonce) await run.set({ calculating: false }, { merge: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function calculatePayrollBody(actor: SessionUser, period: string, run: FirebaseFirestore.DocumentReference, nonce: string) {
   const start = `${period}-01`;
   const end = monthEnd(period);
   const settings = await getSettings();
   const policy = await getPayrollPolicy();
   const today = companyBusinessDate(settings.timezone, settings.dayBoundary);
-  const [employeesSnap, profileSnap, structureSnap, attendanceSnap, leaveSnap, holidaySnap, shiftSnap, assignmentSnap, statutorySnap, departmentSnap, designationSnap] = await Promise.all([
+  const [employeesSnap, profileSnap, structureSnap, attendanceSnap, leaveSnap, holidaySnap, shiftSnap, assignmentSnap, statutorySnap, departmentSnap, designationSnap, existingRecords] = await Promise.all([
     adminDb().collection("employees").get(),
     adminDb().collection("employeeSalaryProfiles").get(),
     adminDb().collection("salaryStructures").get(),
@@ -323,7 +355,19 @@ export async function calculatePayroll(actor: SessionUser, periodInput: string) 
     adminDb().collection("statutorySettings").get(),
     adminDb().collection("departments").get(),
     adminDb().collection("designations").get(),
+    adminDb().collection("payrollRecords").where("period", "==", period).get(),
   ]);
+  const priorAdjustments = new Map<string, (PayrollAdjustment & { reason?: string; byName?: string; at?: string })[]>();
+  existingRecords.docs.forEach((doc) => {
+    const items = Array.isArray(doc.data().adjustments) ? doc.data().adjustments as { kind?: string; amount?: number; reason?: string; byName?: string; at?: string }[] : [];
+    const kept: (PayrollAdjustment & { reason?: string; byName?: string; at?: string })[] = [];
+    items.forEach((item) => {
+      if (item.kind === "earning" || item.kind === "deduction") {
+        kept.push({ kind: item.kind, amount: money(Number(item.amount ?? 0)), reason: item.reason, byName: item.byName, at: item.at });
+      }
+    });
+    if (kept.length) priorAdjustments.set(doc.id, kept);
+  });
   const departmentNames = new Map(departmentSnap.docs.map((doc) => [doc.id, String(doc.data().name ?? "")]));
   const designationNames = new Map(designationSnap.docs.map((doc) => [doc.id, String(doc.data().name ?? "")]));
   const structures = new Map(structureSnap.docs.map((doc) => [doc.id, doc.data()]));
@@ -353,7 +397,10 @@ export async function calculatePayroll(actor: SessionUser, periodInput: string) 
   let count = 0;
   employeesSnap.docs.forEach((doc) => {
     const employee = mapEmployee(doc.id, doc.data());
-    if (employee.status === "terminated" && !profiles.get(doc.id)?.separationDate) return;
+    if (employee.status === "terminated" && !profiles.get(doc.id)?.separationDate) {
+      kept.add(`${doc.id}_${period}`);
+      return;
+    }
     if (employee.joiningDate && employee.joiningDate > end) return;
     const profile = profiles.get(doc.id);
     const revisions = Array.isArray(profile?.revisions) ? profile.revisions as { structureId?: string; effectiveFrom?: string }[] : [];
@@ -395,8 +442,8 @@ export async function calculatePayroll(actor: SessionUser, periodInput: string) 
           today,
           date,
           holidayPaid: holidayOn(holidays, employee.departmentId, date) && policy.countHolidayAsPaid,
-          weeklyOffPaid: offs.includes(weekday) && policy.countWeeklyOffAsPaid,
-          leave: leave ? { halfDay: leave.halfDay, unpaid: leaveCountsAsUnpaid(leave.deductsBalance, policy.deductUnpaidLeave) } : null,
+          weeklyOffPaid: paidWeeklyOff({ weekday, weeklyOff: offs, workingDays: settings.workingDays, countAsPaid: policy.countWeeklyOffAsPaid }),
+          leave: leave ? { halfDay: leave.halfDay === true && leave.startDate === leave.endDate, unpaid: leaveCountsAsUnpaid(leave.deductsBalance, policy.deductUnpaidLeave) } : null,
           record: record ? { status: record.status, lateMinutes: record.lateMinutes, earlyMinutes: record.earlyMinutes, overtimeMinutes: record.overtimeMinutes } : null,
           countOvertime: policy.overtimeEnabled && shift?.overtimeEligible === true && !policy.overtimeRequiresApproval,
         });
@@ -410,31 +457,25 @@ export async function calculatePayroll(actor: SessionUser, periodInput: string) 
         overtimeMinutes += credit.overtimeMinutes;
       }
     }
-    const divisor = policy.basis === "fixed" ? policy.fixedWorkingDays : policy.basis === "custom" ? policy.customDivisor : eachDate(start, end).length;
-    const factor = divisor > 0 ? Math.min(1, paid / divisor) : 0;
-    const lines = full.lines.map((line) => {
-      const statutoryRule = line.statutoryCode ? statutory.filter((item) => String(item.code) === line.statutoryCode).sort((a, b) => String(b.effectiveFrom).localeCompare(String(a.effectiveFrom)))[0] : undefined;
-      let amount = money(line.amount * factor);
-      if (statutoryRule) {
-        const base = line.percentOf === "gross" ? full.gross : (components.find((item) => item.code === "basic")?.value ?? 0);
-        const ceiling = Number(statutoryRule.wageCeiling ?? 0);
-        const wages = money((ceiling > 0 ? Math.min(base, ceiling) : base) * factor);
-        const rate = line.kind === "employer" ? Number(statutoryRule.employerRate ?? 0) : Number(statutoryRule.employeeRate ?? 0);
-        amount = money(wages * rate / 100);
-      }
-      return { code: line.code, name: line.name, kind: line.kind, amount };
-    });
+    const divisor = payrollDivisor(policy.basis, eachDate(start, end).length, policy.fixedWorkingDays, policy.customDivisor);
+    const factor = payrollFactor(paid, divisor);
     const overtimeHours = overtimeMinutes / 60;
     const hourly = divisor > 0 ? (full.gross / divisor / 8) * policy.overtimeMultiplier : 0;
-    const overtimeAmount = money(overtimeHours * hourly);
-    if (overtimeAmount > 0) lines.push({ code: "overtime", name: "Overtime", kind: "earning", amount: overtimeAmount });
-    const lateAmount = policy.lateDeductionEnabled ? money(lateCount * policy.lateDeductionAmount) : 0;
-    const earlyAmount = policy.earlyDeductionEnabled ? money(earlyCount * policy.earlyDeductionAmount) : 0;
-    if (lateAmount > 0) lines.push({ code: "late", name: "Late arrival deduction", kind: "deduction", amount: lateAmount });
-    if (earlyAmount > 0) lines.push({ code: "early", name: "Early departure deduction", kind: "deduction", amount: earlyAmount });
-    const earned = money(lines.filter((line) => line.kind === "earning").reduce((sum, line) => sum + line.amount, 0));
-    const deducted = money(lines.filter((line) => line.kind === "deduction").reduce((sum, line) => sum + line.amount, 0));
-    const payable = money(earned - deducted);
+    const settled = assemblePayroll({
+      lines: full.lines.map((line) => ({ code: line.code, name: line.name, kind: line.kind, amount: line.amount ?? 0, percentOf: line.percentOf, statutoryCode: line.statutoryCode })),
+      basic: components.find((item) => item.code === "basic")?.value ?? 0,
+      gross: full.gross,
+      factor,
+      statutory: statutory.flatMap((item) => item.code ? [{ code: String(item.code), effectiveFrom: String(item.effectiveFrom ?? ""), wageCeiling: Number(item.wageCeiling ?? 0), employeeRate: Number(item.employeeRate ?? 0), employerRate: Number(item.employerRate ?? 0) }] : []),
+      overtimeAmount: money(overtimeHours * hourly),
+      lateAmount: policy.lateDeductionEnabled ? money(lateCount * policy.lateDeductionAmount) : 0,
+      earlyAmount: policy.earlyDeductionEnabled ? money(earlyCount * policy.earlyDeductionAmount) : 0,
+      adjustments: priorAdjustments.get(ref.id) ?? [],
+    });
+    const lines = settled.lines;
+    const earned = settled.gross;
+    const deducted = settled.totalDeductions;
+    const payable = settled.net;
     gross += earned;
     deductions += deducted;
     net += payable;
@@ -464,7 +505,7 @@ export async function calculatePayroll(actor: SessionUser, periodInput: string) 
       basis: policy.basis,
       bankLast4: String(profile.bankLast4 ?? ""),
       error: "",
-      adjustments: [],
+      adjustments: priorAdjustments.get(ref.id) ?? [],
       status: "DRAFT",
       amountWords: amountInWords(payable),
       updatedAt: FieldValue.serverTimestamp(),
@@ -472,8 +513,9 @@ export async function calculatePayroll(actor: SessionUser, periodInput: string) 
   });
   const existing = await adminDb().collection("payrollRecords").where("period", "==", period).get();
   existing.docs.forEach((doc) => { if (!kept.has(doc.id)) writes.push({ ref: doc.ref, delete: true }); });
-  const run = adminDb().collection("payrollRuns").doc(period);
-  writes.push({ ref: run, data: { period, status: "DRAFT", locked: false, employeeCount: count, errors, gross: money(gross), totalDeductions: money(deductions), net: money(net), updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.uid } });
+  const guard = await run.get();
+  if (String(guard.data()?.calculationNonce) !== nonce) throw new ApiError(409, "Another payroll calculation took over this month. Run it again.");
+  writes.push({ ref: run, data: { period, status: "DRAFT", locked: false, calculating: false, calculationNonce: nonce, employeeCount: count, errors, gross: money(gross), totalDeductions: money(deductions), net: money(net), updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.uid } });
   await commitWrites(writes);
   await audit(actor, { action: "payroll.calculate", entity: "payrollRuns", entityId: period, summary: `Calculated payroll for ${period}.` });
   return { period, count, errors, gross: money(gross), deductions: money(deductions), net: money(net) };
@@ -495,24 +537,25 @@ export async function payrollPreview(actor: SessionUser, periodInput: string) {
 async function setRunStatus(actor: SessionUser, period: string, from: string[], to: string, extra: Record<string, unknown> = {}) {
   payrollActor(actor);
   const ref = adminDb().collection("payrollRuns").doc(assertPeriod(period));
-  let previousStatus = "";
   await adminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) throw new ApiError(404, "Calculate this month before changing its status.");
-    if (!from.includes(String(snap.data()?.status))) throw new ApiError(409, "This payroll month cannot move to that status.");
-    previousStatus = String(snap.data()?.status ?? "");
+    const current = String(snap.data()?.status ?? "");
+    const step = payrollStatusStep(current, from, to);
+    if (step === "reject") throw new ApiError(409, "This payroll month cannot move to that status.");
+    if (step === "resume") return;
     tx.set(ref, { status: to, locked: LOCKED.has(to), ...extra, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    stageAudit(tx, actor, {
+      action: `payroll.${to.toLowerCase()}`,
+      entity: "payrollRuns",
+      entityId: period,
+      summary: `Payroll ${period} is now ${to}.`,
+      before: { status: current },
+      after: { status: to },
+    });
   });
   const records = await adminDb().collection("payrollRecords").where("period", "==", period).get();
   await commitWrites(records.docs.map((doc) => ({ ref: doc.ref, data: { status: to, updatedAt: FieldValue.serverTimestamp() } })));
-  await audit(actor, {
-    action: `payroll.${to.toLowerCase()}`,
-    entity: "payrollRuns",
-    entityId: period,
-    summary: `Payroll ${period} is now ${to}.`,
-    before: { status: previousStatus },
-    after: { status: to },
-  });
 }
 
 export async function submitPayroll(actor: SessionUser, period: string) {
@@ -562,13 +605,19 @@ export async function adjustPayroll(actor: SessionUser, recordId: string, input:
     const deducted = lines.filter((line) => line.kind === "deduction").reduce((sum, line) => sum + Number(line.amount), 0) + extraDeduction;
     const net = money(earned - deducted);
     tx.set(ref, { adjustments: next, gross: money(earned), totalDeductions: money(deducted), net, amountWords: amountInWords(net), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    stageAudit(tx, actor, { action: "payroll.adjust", entity: "payrollRecords", entityId: recordId, summary: "Adjusted a payroll record.", reason: input.reason });
   });
-  await audit(actor, { action: "payroll.adjust", entity: "payrollRecords", entityId: recordId, summary: "Adjusted a payroll record.", reason: input.reason });
 }
 
 export async function markPaid(actor: SessionUser, period: string, input: { date: string; reference: string; method: string; notes: string }) {
   payrollActor(actor);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || input.reference.trim().length < 2) throw new ApiError(400, "Enter the payment date and a reference number.");
+  const current = await adminDb().collection("payrollRuns").doc(assertPeriod(period)).get();
+  const recorded = current.data()?.payment as { reference?: string } | undefined;
+  if (String(current.data()?.status ?? "") === "PAID") {
+    if (String(recorded?.reference ?? "") === input.reference.trim()) return;
+    throw new ApiError(409, "A payment is already recorded for this month. It was not replaced.");
+  }
   await setRunStatus(actor, period, ["FINALIZED", "PAID"], "PAID", {
     payment: { date: input.date, reference: input.reference.trim(), method: input.method, notes: input.notes.trim(), recordedBy: actor.displayName },
   });
@@ -601,7 +650,7 @@ export async function payrollSummary(actor: SessionUser, periodInput: string) {
   }).filter((item) => payrollEntities.has(item.entity)).slice(0, 6);
   const upcoming = [1, 2, 3].map((offset) => {
     const month = shiftMonths(`${period}-01`, offset).slice(0, 7);
-    return { period: month, payDate: `${month}-${String(policy.payDay).padStart(2, "0")}` };
+    return { period: month, payDate: payDateFor(month, policy.payDay) };
   });
   return {
     period,
@@ -618,7 +667,7 @@ export async function payrollSummary(actor: SessionUser, periodInput: string) {
     currency: policy.currency,
     trend,
     departments: [...departments.entries()].map(([name, total]) => ({ name, total: money(total) })),
-    payDate: `${nextMonth}-${String(policy.payDay).padStart(2, "0")}`,
+    payDate: payDateFor(nextMonth, policy.payDay),
     activity,
     upcoming,
   };

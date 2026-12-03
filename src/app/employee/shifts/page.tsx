@@ -2,6 +2,7 @@
 
 import { useApiData } from "@/components/use-api";
 import { Card, EmptyState, Skeleton } from "@/components/ui";
+import { scheduledMinutes } from "@/lib/attendance-calc";
 import type { Shift } from "@/types";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -21,8 +22,8 @@ export default function EmployeeShiftsPage() {
       <Card className="p-5">
         <p className="text-sm text-muted">{shift.code}</p>
         <h2 className="mt-1 text-xl font-semibold">{shift.name}</h2>
-        <p className="mt-3 text-lg">{shift.startTime} – {shift.endTime}</p>
-        <p className="mt-2 text-sm text-muted">Grace {shift.graceMinutes} minutes · Break {shift.breakMinutes} minutes</p>
+        <p className="mt-3 text-lg">{shift.startTime} – {shift.endTime}{shift.endTime <= shift.startTime ? " next day" : ""}</p>
+        <p className="mt-2 text-sm text-muted">Grace {shift.graceMinutes} minutes · Break {shift.breakMinutes} minutes · {Math.floor(scheduledMinutes(shift) / 60)}h {String(scheduledMinutes(shift) % 60).padStart(2, "0")}m after break</p>
         <p className="mt-4 text-sm">Weekly off: {shift.weeklyOff.length ? shift.weeklyOff.map((day) => DAYS[day]).join(", ") : "None"}</p>
         <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
           {DAYS.map((day, index) => {

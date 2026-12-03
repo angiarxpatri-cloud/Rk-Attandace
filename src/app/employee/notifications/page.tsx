@@ -7,6 +7,7 @@ import { useApiData } from "@/components/use-api";
 import { Button, Card, EmptyState, Field, Input, PageHeader, Select } from "@/components/ui";
 import { api, patchJson } from "@/lib/api";
 import { formatCompanyDateTime } from "@/lib/time";
+import { internalPath } from "@/lib/utils";
 import type { AppNotification } from "@/types";
 
 export default function NotificationsPage() {
@@ -46,7 +47,8 @@ export default function NotificationsPage() {
                 <button className="min-w-0 flex-1 text-left" onClick={async () => {
                   try {
                     await patchJson("/api/notifications", { ids: [item.id] });
-                    if (item.href) router.push(item.href);
+                    const href = internalPath(item.href);
+                    if (href.startsWith("/employee/")) router.push(href);
                     else await notes.reload();
                   } catch (error) {
                     toast.error(error instanceof Error ? error.message : "Could not open this notification.");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge } from "@/components/ui";
 import { formatCompanyDateTime } from "@/lib/time";
@@ -21,7 +21,7 @@ type AuditResponse = {
   };
 };
 
-const modules = ["employees", "attendance", "leaveApplications", "shifts", "holidays", "announcements", "notifications", "companySettings", "payrollRuns", "salaryStructures", "users", "departments", "designations", "kioskDevices"];
+const modules = ["employees", "attendance", "leaveApplications", "leaveBalances", "leaveTypes", "shifts", "holidays", "announcements", "notifications", "companySettings", "payrollRuns", "payrollRecords", "payrollSettings", "salaryStructures", "employeeSalaryProfiles", "statutorySettings", "users", "departments", "designations", "kioskDevices", "recruitment", "performance", "assets", "helpdesk", "expenses", "training", "exit", "auditLogs"];
 const actions = ["auth", "employee", "attendance", "leave", "shift", "holiday", "payroll", "settings", "announcement", "user", "department", "designation", "kiosk", "notification"];
 
 function show(value: AuditChange["before"]) {
@@ -35,14 +35,19 @@ export default function AuditLogsPage() {
   const [action, setAction] = useState("");
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [cursor, setCursor] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [selected, setSelected] = useState<AuditLog | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedQuery(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
   const settings = useApiData<{ settings: { timezone: string } }>("/api/settings");
   const zone = settings.data?.settings.timezone || "Asia/Kolkata";
-  const params = new URLSearchParams({ module: moduleName, role, action, status, q: query, from, to });
+  const params = new URLSearchParams({ module: moduleName, role, action, status, q: appliedQuery, from, to });
   if (cursor) params.set("cursor", cursor);
   const logs = useApiData<AuditResponse>(`/api/audit?${params.toString()}`);
   const summary = logs.data?.summary;
@@ -52,7 +57,19 @@ export default function AuditLogsPage() {
     setHistory([]);
   }
 
-  const exportHref = `/api/audit?format=csv&module=${moduleName}&role=${role}&action=${action}&status=${status}&q=${encodeURIComponent(query)}&from=${from}&to=${to}`;
+  function clearFilters() {
+    setModuleName("");
+    setRole("");
+    setAction("");
+    setStatus("");
+    setQuery("");
+    setAppliedQuery("");
+    setFrom("");
+    setTo("");
+    resetPage();
+  }
+
+  const exportHref = `/api/audit?format=csv&module=${moduleName}&role=${role}&action=${action}&status=${status}&q=${encodeURIComponent(appliedQuery)}&from=${from}&to=${to}`;
 
   return (
     <div className="space-y-6">
@@ -63,7 +80,7 @@ export default function AuditLogsPage() {
         actions={<a href={exportHref} className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-card px-4 text-sm font-medium text-ink hover:bg-slate-50 dark:hover:bg-white/5">Export CSV</a>}
       />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="p-4"><p className="text-xs text-muted">Stored in this date range</p><p className="mt-1 text-2xl font-semibold">{logs.data?.rangeCount ?? "—"}</p></Card>
+        <Card className="p-4"><p className="text-xs text-muted">Stored in this date range</p><p className="mt-1 text-2xl font-semibold">{logs.data?.rangeCount ?? "—"}</p><p className="mt-1 text-xs text-muted">Date range only. The list below also uses the other filters.</p></Card>
         <Card className="p-4"><p className="text-xs text-muted">On this page</p><p className="mt-1 text-2xl font-semibold">{summary?.page ?? 0}</p></Card>
         <Card className="p-4"><p className="text-xs text-muted">Successful on this page</p><p className="mt-1 text-2xl font-semibold">{summary?.success ?? 0}</p></Card>
         <Card className="p-4"><p className="text-xs text-muted">Failed on this page</p><p className="mt-1 text-2xl font-semibold">{summary?.failure ?? 0}</p></Card>
@@ -76,6 +93,7 @@ export default function AuditLogsPage() {
         <Field label="Role"><Select value={role} onChange={(event) => { setRole(event.target.value); resetPage(); }}><option value="">All</option><option value="super_admin">Super admin</option><option value="hr_admin">HR admin</option><option value="employee">Employee</option><option value="kiosk">Kiosk</option></Select></Field>
         <Field label="Result"><Select value={status} onChange={(event) => { setStatus(event.target.value); resetPage(); }}><option value="">All</option><option value="success">Success</option><option value="failure">Failure</option></Select></Field>
         <Field label="Search"><Input value={query} onChange={(event) => { setQuery(event.target.value); resetPage(); }} placeholder="Name, action, or record" /></Field>
+        <div className="flex items-end"><Button variant="secondary" onClick={clearFilters}>Clear filters</Button></div>
       </Card>
       {(summary?.modules.length || summary?.actions.length || summary?.roles.length) ? (
         <div className="grid gap-3 lg:grid-cols-3">
@@ -130,6 +148,7 @@ export default function AuditLogsPage() {
             {selected.reason ? <p>Reason: {selected.reason}</p> : null}
             {selected.changes.length ? (
               <div className="overflow-x-auto">
+                <p className="mb-2 text-xs text-muted">A dash means that side was not stored. It does not mean the field was blank.</p>
                 <table className="w-full min-w-[280px] text-left text-sm">
                   <thead><tr className="text-xs text-muted"><th className="py-2 pr-3 font-medium">Field</th><th className="py-2 pr-3 font-medium">Previous</th><th className="py-2 font-medium">New</th></tr></thead>
                   <tbody>
@@ -143,7 +162,7 @@ export default function AuditLogsPage() {
                   </tbody>
                 </table>
               </div>
-            ) : <p className="text-muted">This entry has no field-level changes.</p>}
+            ) : <p className="text-muted">This entry has no field-level changes. A dash in a comparison means that side was not stored, not that the field was blank.</p>}
           </div>
         ) : null}
       </Dialog>

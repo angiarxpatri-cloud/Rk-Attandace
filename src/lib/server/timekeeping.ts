@@ -1,19 +1,20 @@
 import "server-only";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
-import { resolveAttendance } from "@/lib/attendance-calc";
+import { punchAttendanceDate, resolveAttendance } from "@/lib/attendance-calc";
 import { monthsIntoLeaveYear, openingAllocation } from "@/lib/leave-balance";
 import { addDays, companyBusinessDate, companyToday, eachDate, leaveYear, minutesFromClock, weekdayFromDateString, zonedDateTimeToUtc } from "@/lib/time";
 import type { CorrectionInput, LeaveInput } from "@/lib/validators";
 import type { AttendanceRecord, CompanySettings, Employee, LeaveBalance, SessionUser, Shift } from "@/types";
-import { audit } from "@/lib/server/audit";
+import { admitLeave } from "@/lib/leave-admission";
+import { audit, stageAudit } from "@/lib/server/audit";
 import { FaceVerificationService } from "@/lib/server/face-service";
 import { ApiError } from "@/lib/server/http";
 import { asDate, iso, mapAttendance, mapBalance, mapEmployee, mapLeave, mapShift } from "@/lib/server/mappers";
 import { notifyRoles, notifyUser } from "@/lib/server/notify";
 import { assignmentsFor, holidayOn, listLeaveTypes, mapHoliday, monthsEmployed, shiftIdOn } from "@/lib/server/policies";
 import { requireDevice, getSettings } from "@/lib/server/settings";
-import { assertDocument, decodeDataUrl, signedReadUrl, uploadPrivate } from "@/lib/server/storage";
+import { assertDocument, decodeDataUrl, deleteStoredFile, signedReadUrl, uploadPrivate } from "@/lib/server/storage";
 
 const HR: SessionUser["role"][] = ["super_admin", "hr_admin"];
 
@@ -60,6 +61,7 @@ async function finalizeRecord(id: string, settings: CompanySettings, shift: Shif
     timeZone: settings.timezone,
     fullDayMinMinutes: settings.fullDayMinMinutes,
     halfDayMinMinutes: settings.halfDayMinMinutes,
+    overtimeAfterMinutes: settings.overtimeAfterMinutes,
     onWeeklyOff,
   });
   await ref.set({
@@ -81,14 +83,19 @@ function crossesMidnight(shift: Shift) {
 async function attendanceTarget(employeeId: string, today: string, shift: Shift) {
   const todayRef = adminDb().collection("attendance").doc(`${employeeId}_${today}`);
   const todaySnap = await todayRef.get();
-  if (todaySnap.data()?.checkInAt) return { ref: todayRef, date: today, data: todaySnap.data() };
-  if (crossesMidnight(shift)) {
-    const yesterday = addDays(today, -1);
-    const previousRef = adminDb().collection("attendance").doc(`${employeeId}_${yesterday}`);
-    const previousSnap = await previousRef.get();
-    const previous = previousSnap.data();
-    if (previous?.checkInAt && !previous.checkOutAt) return { ref: previousRef, date: yesterday, data: previous };
-  }
+  const overnight = crossesMidnight(shift);
+  const yesterday = addDays(today, -1);
+  const previousRef = adminDb().collection("attendance").doc(`${employeeId}_${yesterday}`);
+  const previousSnap = overnight ? await previousRef.get() : null;
+  const previous = previousSnap?.data();
+  const date = punchAttendanceDate({
+    today,
+    yesterday,
+    overnight,
+    todayHasCheckIn: Boolean(todaySnap.data()?.checkInAt),
+    yesterdayStillOpen: Boolean(previous?.checkInAt && !previous.checkOutAt),
+  });
+  if (date === yesterday) return { ref: previousRef, date: yesterday, data: previous };
   return { ref: todayRef, date: today, data: todaySnap.data() };
 }
 
@@ -101,7 +108,7 @@ async function findEmployeeByCode(code: string) {
 export async function lookupKiosk(input: { employeeCode: string; deviceKey: string }) {
   const settings = await getSettings();
   if (!settings.attendanceDevice.allowKiosk) throw new ApiError(403, "Kiosk attendance is turned off in company settings.");
-  const device = await requireDevice(input.deviceKey);
+  await requireDevice(input.deviceKey);
   const employee = await findEmployeeByCode(input.employeeCode);
   if (employee.status !== "active") throw new ApiError(403, "This employee profile is not active.");
   const today = companyBusinessDate(settings.timezone, settings.dayBoundary);
@@ -115,7 +122,6 @@ export async function lookupKiosk(input: { employeeCode: string; deviceKey: stri
     adminDb().collection("shifts").doc(shift.id).get(),
   ]);
   return {
-    device,
     serverTime: new Date().toISOString(),
     timezone: settings.timezone,
     companyName: settings.companyName,
@@ -125,7 +131,6 @@ export async function lookupKiosk(input: { employeeCode: string; deviceKey: stri
     manualFallback: settings.attendanceDevice.manualVerificationFallback,
     verification: FaceVerificationService.status(),
     employee: {
-      id: employee.id,
       employeeCode: employee.employeeCode,
       fullName: employee.fullName,
       photoURL: employee.photoURL,
@@ -133,9 +138,26 @@ export async function lookupKiosk(input: { employeeCode: string; deviceKey: stri
       designationName: String(designation.data()?.name ?? "—"),
       shiftName: String(shiftSnap.data()?.name ?? "—"),
     },
-    today: record,
+    today: record ? { checkInAt: record.checkInAt, checkOutAt: record.checkOutAt } : null,
     nextAction,
   };
+}
+
+async function discardUnreferencedEvidence(actor: SessionUser, ref: FirebaseFirestore.DocumentReference, path: string) {
+  const snap = await ref.get();
+  const data = snap.data() ?? {};
+  if (data.checkInPhotoPath === path || data.checkOutPhotoPath === path) return;
+  try {
+    await deleteStoredFile(path);
+  } catch {
+    await audit(actor, {
+      action: "attendance.evidence_cleanup_failed",
+      entity: "attendance",
+      entityId: ref.id,
+      summary: "A selfie from an unfinished punch could not be removed. The attendance record does not reference it.",
+      result: "failure",
+    }).catch(() => undefined);
+  }
 }
 
 export async function punchKiosk(actor: SessionUser, input: {
@@ -155,6 +177,14 @@ export async function punchKiosk(actor: SessionUser, input: {
   const target = await attendanceTarget(employee.id, today, shift);
   const date = target.date;
   const onWeeklyOff = !expectedToWork(date, employee, shift, settings);
+  const current = target.data;
+  if (input.requestId && current?.punchRequestId === input.requestId) {
+    const saved = mapAttendance(target.ref.id, current);
+    return { action: saved.checkOutAt ? "check_out" as const : "check_in" as const, record: saved, verification: saved.verification, serverTime: saved.checkOutAt ?? saved.checkInAt };
+  }
+  if (current?.checkInAt && current.checkOutAt) throw new ApiError(409, "Today's attendance is already complete. A duplicate punch was blocked.");
+  if (current?.checkInAt && input.expectedAction === "check_in") throw new ApiError(409, "This employee is already checked in.");
+  if (!current?.checkInAt && input.expectedAction === "check_out") throw new ApiError(409, "Check-in has to happen before check-out.");
   const image = input.imageBase64 ? decodeDataUrl(input.imageBase64) : null;
   if (settings.attendanceDevice.requireSelfie && !image) throw new ApiError(400, "A live selfie is required before attendance can be recorded.");
 
@@ -191,7 +221,9 @@ export async function punchKiosk(actor: SessionUser, input: {
     : photo ? "unverified" : "none";
 
   const ref = target.ref;
-  const outcome = await adminDb().runTransaction(async (tx) => {
+  let outcome: { action: "check_in" | "check_out"; replay: boolean };
+  try {
+    outcome = await adminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const data = snap.data();
     if (input.requestId && data?.punchRequestId === input.requestId) {
@@ -245,8 +277,13 @@ export async function punchKiosk(actor: SessionUser, input: {
       return { action: "check_out" as const, replay: false };
     }
     throw new ApiError(409, "Today's attendance is already complete. A duplicate punch was blocked.");
-  });
+    });
+  } catch (error) {
+    if (photo?.path) await discardUnreferencedEvidence(actor, ref, photo.path);
+    throw error;
+  }
   const action = outcome.action;
+  if (photo?.path) await discardUnreferencedEvidence(actor, ref, photo.path);
   if (outcome.replay) {
     const saved = mapAttendance(ref.id, (await ref.get()).data() ?? {});
     return { action, record: saved, verification, serverTime: saved.checkOutAt ?? saved.checkInAt };
@@ -294,6 +331,7 @@ export async function listAttendance(actor: SessionUser, url: URL) {
   const date = url.searchParams.get("date") || "";
   const from = url.searchParams.get("from") || date || companyToday(settings.timezone);
   const to = url.searchParams.get("to") || date || from;
+  if (from > to) throw new ApiError(400, "Choose a valid date range.");
   let employeeId = url.searchParams.get("employeeId") || "";
   if (actor.role === "employee") {
     if (!actor.employeeId) throw new ApiError(403, "No employee profile is linked to this login.");
@@ -344,14 +382,16 @@ export async function correctAttendance(actor: SessionUser, input: CorrectionInp
     checkOutPhotoURL: existing.data()?.checkOutPhotoURL ?? "",
     openSession: Boolean(checkInAt) && !checkOutAt,
     onWeeklyOff,
-    source: "manual",
-    verification: {
-      provider: "manual",
-      identityMatched: null,
-      livenessPassed: null,
-      score: null,
-      detail: "Entered by HR as a manual correction. This is not a biometric verification.",
-    },
+    source: previous?.source === "kiosk" ? "kiosk" : "manual",
+    ...(previous?.verification ? {} : {
+      verification: {
+        provider: "manual",
+        identityMatched: null,
+        livenessPassed: null,
+        score: null,
+        detail: "Entered by HR as a manual correction. This is not a biometric verification.",
+      },
+    }),
     correction: {
       by: actor.uid,
       byName: actor.displayName,
@@ -525,6 +565,7 @@ export async function applyLeave(actor: SessionUser, input: LeaveInput) {
   const employeeSnap = await adminDb().collection("employees").doc(employeeId).get();
   if (!employeeSnap.exists) throw new ApiError(404, "Employee was not found.");
   const employee = mapEmployee(employeeSnap.id, employeeSnap.data() ?? {});
+  if (employee.status !== "active") throw new ApiError(403, "Leave can only be recorded for an active employee.");
   const settings = await getSettings();
   const shift = await loadShift(employee.id, employee.shiftId, input.startDate, settings);
   const policy = (await listLeaveTypes()).find((item) => item.code === input.type && item.active);
@@ -536,12 +577,25 @@ export async function applyLeave(actor: SessionUser, input: LeaveInput) {
   if (policy.minTenureMonths && monthsEmployed(employee.joiningDate, companyToday(settings.timezone)) < policy.minTenureMonths) {
     throw new ApiError(403, `This leave type needs ${policy.minTenureMonths} months of service.`);
   }
-  const offs = employee.weeklyOff.length ? employee.weeklyOff : shift.weeklyOff;
-  const closed = new Set([...offs, ...[0, 1, 2, 3, 4, 5, 6].filter((day) => !settings.workingDays.includes(day))]);
   const holidaySnap = await adminDb().collection("holidays").get();
   const holidays = holidaySnap.docs.map((doc) => mapHoliday(doc.id, doc.data()));
+  const assigned = employee.weeklyOff.length ? [] : await assignmentsFor(employee.id);
+  const weeklyOffForShift = new Map<string, number[]>();
+  const companyOff = [0, 1, 2, 3, 4, 5, 6].filter((day) => !settings.workingDays.includes(day));
   let days = 0;
   for (const date of eachDate(input.startDate, input.endDate)) {
+    let offs = employee.weeklyOff;
+    if (!offs.length) {
+      const shiftId = shiftIdOn(assigned, employee.id, date, employee.shiftId) || shift.id;
+      let weekly = weeklyOffForShift.get(shiftId);
+      if (!weekly) {
+        const dated = await loadShift(employee.id, employee.shiftId, date, settings);
+        weekly = dated.weeklyOff;
+        weeklyOffForShift.set(dated.id, weekly);
+      }
+      offs = weekly;
+    }
+    const closed = new Set([...offs, ...companyOff]);
     if (closed.has(weekdayFromDateString(date)) || holidayOn(holidays, employee.departmentId, date)) continue;
     days += 1;
   }
@@ -552,59 +606,71 @@ export async function applyLeave(actor: SessionUser, input: LeaveInput) {
   }
   if (days > policy.maxConsecutiveDays) throw new ApiError(400, `This leave type allows at most ${policy.maxConsecutiveDays} consecutive days.`);
 
-  const existing = await adminDb().collection("leaveApplications").where("employeeId", "==", employeeId).get();
-  const overlap = existing.docs.map((doc) => mapLeave(doc.id, doc.data())).find((leave) =>
-    (leave.status === "pending" || leave.status === "approved" || leave.status === "info_requested") &&
-    leave.startDate <= input.endDate &&
-    input.startDate <= leave.endDate,
-  );
-  if (overlap) throw new ApiError(409, "This overlaps a pending or approved leave request.");
-
-  const balance = await ensureBalance(employeeId, settings);
-  if (policy.paid) {
-    const reserved = existing.docs
-      .map((doc) => mapLeave(doc.id, doc.data()))
-      .filter((leave) => (leave.status === "pending" || leave.status === "info_requested") && leave.type === input.type)
-      .reduce((sum, leave) => sum + leave.days, 0);
-    if (remaining(balance, input.type) - reserved < days) {
-      throw new ApiError(409, "There is not enough leave balance for this request.");
-    }
-  }
-
-  const ref = adminDb().collection("leaveApplications").doc();
-  await ref.set({
-    employeeId,
-    authUid: employee.authUid,
-    employeeName: employee.fullName,
-    employeeCode: employee.employeeCode,
-    departmentId: employee.departmentId,
-    type: input.type,
-    startDate: input.startDate,
-    endDate: input.endDate,
-    days,
-    halfDay: halfSession !== "full",
-    halfSession,
-    deductsBalance: policy.paid,
-    documentRequired: policy.documentRequired,
-    reason: input.reason,
-    attachmentName: "",
-    status: "pending",
-    reviewerId: "",
-    reviewerName: "",
-    reviewerNote: "",
-    reviewedAt: null,
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
+  await ensureBalance(employeeId, settings);
+  const year = leaveYear(settings.timezone, settings.leaveYearStart);
+  const gateRef = adminDb().collection("leaveGates").doc(employeeId);
+  const balanceRef = adminDb().collection("leaveBalances").doc(employeeId);
+  const saved = await adminDb().runTransaction(async (tx) => {
+    const [gateSnap, balanceSnap, existing] = await Promise.all([
+      tx.get(gateRef),
+      tx.get(balanceRef),
+      tx.get(adminDb().collection("leaveApplications").where("employeeId", "==", employeeId)),
+    ]);
+    const open = existing.docs.map((doc) => {
+      const leave = mapLeave(doc.id, doc.data());
+      return { ...leave, clientRequestId: String(doc.data().clientRequestId ?? "") };
+    });
+    const decision = admitLeave(open, {
+      employeeId,
+      type: input.type,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      days,
+      paid: policy.paid,
+      clientRequestId: input.clientRequestId,
+      remaining: remaining(mapBalance(employeeId, balanceSnap.data(), year), input.type),
+    });
+    if (!decision.ok) throw new ApiError(409, decision.message);
+    if (decision.replayId) return { id: decision.replayId, days: decision.replayDays ?? days, created: false };
+    const ref = adminDb().collection("leaveApplications").doc();
+    tx.set(ref, {
+      employeeId,
+      authUid: employee.authUid,
+      employeeName: employee.fullName,
+      employeeCode: employee.employeeCode,
+      departmentId: employee.departmentId,
+      type: input.type,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      days,
+      halfDay: halfSession !== "full",
+      halfSession,
+      deductsBalance: policy.paid,
+      documentRequired: policy.documentRequired,
+      reason: input.reason,
+      clientRequestId: input.clientRequestId,
+      attachmentName: "",
+      status: "pending",
+      reviewerId: "",
+      reviewerName: "",
+      reviewerNote: "",
+      reviewedAt: null,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    tx.set(gateRef, { revision: Number(gateSnap.data()?.revision ?? 0) + 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    stageAudit(tx, actor, { action: "leave.apply", entity: "leaveApplications", entityId: ref.id, summary: `${employee.fullName} applied for leave.` });
+    return { id: ref.id, days, created: true };
   });
+  if (!saved.created) return { id: saved.id, days: saved.days };
   await notifyRoles(HR, {
     title: "Leave request",
     body: `${employee.fullName} requested ${days} day(s) of ${input.type.replace("_", " ")} leave.`,
     type: "leave",
     href: "/admin/leaves",
-    dedupeKey: `leave-request:${ref.id}`,
+    dedupeKey: `leave-request:${saved.id}`,
   }).catch(() => undefined);
-  await audit(actor, { action: "leave.apply", entity: "leaveApplications", entityId: ref.id, summary: `${employee.fullName} applied for leave.` });
-  return { id: ref.id, days };
+  return { id: saved.id, days: saved.days };
 }
 
 export async function attachLeaveFile(actor: SessionUser, id: string, file: { buffer: Buffer; contentType: string; name: string }) {
@@ -631,7 +697,7 @@ export async function openLeaveFile(actor: SessionUser, id: string) {
   const hr = actor.role === "super_admin" || actor.role === "hr_admin";
   if (!hr && actor.employeeId !== leave.employeeId) throw new ApiError(403, "You can only open your own leave document.");
   const path = String(snap.data()?.attachmentPath ?? "");
-  if (!path) throw new ApiError(404, "This request has no supporting document.");
+  if (!path.startsWith(`employee-documents/${leave.employeeId}/`) || path.includes("..")) throw new ApiError(404, "This request has no supporting document.");
   return { url: await signedReadUrl(path), name: leave.attachmentName || "document" };
 }
 
@@ -640,12 +706,18 @@ export async function decideLeave(actor: SessionUser, id: string, input: { statu
   const settings = await getSettings();
   const today = companyToday(settings.timezone);
   let previousStatus = "";
+  let changed = false;
   await adminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) throw new ApiError(404, "Leave request was not found.");
     const data = snap.data() ?? {};
     const leave = mapLeave(snap.id, data);
     previousStatus = leave.status;
+    if ((input.status === "approved" || input.status === "rejected" || input.status === "cancelled") && leave.status === input.status) {
+      changed = false;
+      return;
+    }
+    changed = true;
     const history = [...leave.history, { action: input.status, byName: actor.displayName, note: input.reviewerNote, at: new Date().toISOString() }];
     const deducts = data.deductsBalance === true || (data.deductsBalance == null && leave.type !== "unpaid");
     if (actor.employeeId && actor.employeeId === leave.employeeId && input.status !== "cancelled") {
@@ -657,6 +729,7 @@ export async function decideLeave(actor: SessionUser, id: string, input: { statu
       if (!own && !hr) throw new ApiError(403, "You can only cancel your own request.");
       if (leave.status === "pending" || leave.status === "info_requested") {
         tx.update(ref, { status: "cancelled", history, updatedAt: FieldValue.serverTimestamp() });
+        stageAudit(tx, actor, { action: "leave.cancelled", entity: "leaveApplications", entityId: id, summary: `${leave.employeeName}'s leave was cancelled.`, before: { status: previousStatus }, after: { status: "cancelled" } });
         return;
       }
       if (leave.status !== "approved") throw new ApiError(409, "This request can no longer be cancelled.");
@@ -670,6 +743,7 @@ export async function decideLeave(actor: SessionUser, id: string, input: { statu
         tx.set(balanceRef, balanceWrite(leave.type, balance, Math.max(0, bucket.used - leave.days)), { merge: true });
       }
       tx.update(ref, { status: "cancelled", history, updatedAt: FieldValue.serverTimestamp() });
+      stageAudit(tx, actor, { action: "leave.cancelled", entity: "leaveApplications", entityId: id, summary: `${leave.employeeName}'s leave was cancelled.`, before: { status: previousStatus }, after: { status: "cancelled" } });
       return;
     }
     if (!HR.includes(actor.role)) throw new ApiError(403, "Only HR can approve or reject leave.");
@@ -677,6 +751,7 @@ export async function decideLeave(actor: SessionUser, id: string, input: { statu
     if (leave.status !== "pending" && leave.status !== "info_requested") throw new ApiError(409, "This request has already been reviewed.");
     if (input.status === "info_requested") {
       tx.update(ref, { status: "info_requested", reviewerNote: input.reviewerNote, history, updatedAt: FieldValue.serverTimestamp() });
+      stageAudit(tx, actor, { action: "leave.info_requested", entity: "leaveApplications", entityId: id, summary: `${leave.employeeName}'s leave was info_requested.`, before: { status: previousStatus }, after: { status: "info_requested" } });
       return;
     }
     if (input.status === "approved") {
@@ -699,9 +774,11 @@ export async function decideLeave(actor: SessionUser, id: string, input: { statu
       history,
       updatedAt: FieldValue.serverTimestamp(),
     });
+    stageAudit(tx, actor, { action: `leave.${input.status}`, entity: "leaveApplications", entityId: id, summary: `${leave.employeeName}'s leave was ${input.status}.`, before: { status: previousStatus }, after: { status: input.status } });
   });
 
   const saved = mapLeave(id, (await ref.get()).data() ?? {});
+  if (!changed) return { leave: saved };
   await notifyUser(saved.authUid, {
     title: saved.status === "approved" ? "Leave approved" : saved.status === "rejected" ? "Leave rejected" : saved.status === "info_requested" ? "Leave needs more information" : "Leave cancelled",
     body: `Your leave from ${saved.startDate} to ${saved.endDate} is ${saved.status}.`,
@@ -709,14 +786,6 @@ export async function decideLeave(actor: SessionUser, id: string, input: { statu
     href: "/employee/leaves",
     dedupeKey: `leave-decision:${id}:${saved.status}`,
   }).catch(() => undefined);
-  await audit(actor, {
-    action: `leave.${saved.status}`,
-    entity: "leaveApplications",
-    entityId: id,
-    summary: `${saved.employeeName}'s leave was ${saved.status}.`,
-    before: { status: previousStatus },
-    after: { status: saved.status },
-  });
   return { leave: saved };
 }
 

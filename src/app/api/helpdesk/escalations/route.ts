@@ -1,0 +1,11 @@
+import { HR_ROLES } from "@/types";
+import { requireUser } from "@/lib/server/auth";
+import { withApi } from "@/lib/server/http";
+import { runEscalations } from "@/lib/server/helpdesk";
+
+export async function POST() {
+  return withApi(async () => {
+    const actor = await requireUser(HR_ROLES);
+    return Response.json(await runEscalations(actor));
+  });
+}

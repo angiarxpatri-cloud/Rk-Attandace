@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge, Textarea } from "@/components/ui";
@@ -14,6 +14,7 @@ export default function OrganizationPage() {
   const [status, setStatus] = useState("");
   const [removing, setRemoving] = useState<{ kind: "department" | "designation"; item: Department | Designation } | null>(null);
   const [kind, setKind] = useState<"department" | "designation" | null>(null);
+  const saving = useRef(false);
   const [editing, setEditing] = useState<Department | Designation | null>(null);
   const departments = useMemo(() => (data?.departments ?? []).filter((item) => {
     if (status === "active" && !item.active) return false;
@@ -94,6 +95,8 @@ export default function OrganizationPage() {
       <Dialog open={kind != null} onClose={() => setKind(null)} title={editing ? "Edit record" : kind === "department" ? "New department" : "New designation"}>
         <form className="space-y-3" onSubmit={async (event) => {
           event.preventDefault();
+          if (saving.current) return;
+          saving.current = true;
           const form = new FormData(event.currentTarget);
           try {
             if (kind === "department") {
@@ -110,6 +113,8 @@ export default function OrganizationPage() {
             await reload();
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not save.");
+          } finally {
+            saving.current = false;
           }
         }}>
           <Field label="Name"><Input name="name" defaultValue={editing?.name} required /></Field>

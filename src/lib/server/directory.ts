@@ -4,6 +4,7 @@ import ExcelJS from "exceljs";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { createEmployee, listEmployees, updateEmployee } from "@/lib/server/people";
+import { ownsDocumentPath } from "@/lib/document-file";
 import { assertDocument, deleteStoredFile, signedReadUrl, uploadPrivate } from "@/lib/server/storage";
 import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
@@ -221,6 +222,7 @@ export async function listDocuments(employeeId: string): Promise<EmployeeDocumen
 }
 
 export async function addDocument(actor: SessionUser, employeeId: string, file: { buffer: Buffer; contentType: string; name: string }, kind: string) {
+  if (!ownsDocumentPath(employeeId, `employee-documents/${employeeId}/file`)) throw new ApiError(400, "Choose a valid employee.");
   const employee = await adminDb().collection("employees").doc(employeeId).get();
   if (!employee.exists) throw new ApiError(404, "Employee was not found.");
   const safeKind = (KINDS.includes(kind as DocumentKind) ? kind : "other") as DocumentKind;
@@ -270,14 +272,17 @@ export async function addDocument(actor: SessionUser, employeeId: string, file: 
 
 export async function openDocument(employeeId: string, documentId: string) {
   const snap = await adminDb().collection("employeeDocuments").doc(documentId).get();
-  if (!snap.exists || snap.data()?.employeeId !== employeeId) throw new ApiError(404, "Document was not found.");
-  return { url: await signedReadUrl(String(snap.data()?.path ?? "")), name: String(snap.data()?.name ?? "document") };
+  const path = String(snap.data()?.path ?? "");
+  if (!snap.exists || snap.data()?.employeeId !== employeeId || !ownsDocumentPath(employeeId, path)) throw new ApiError(404, "Document was not found.");
+  return { url: await signedReadUrl(path), name: String(snap.data()?.name ?? "document") };
 }
 
 export async function removeDocument(actor: SessionUser, employeeId: string, documentId: string) {
   const snap = await adminDb().collection("employeeDocuments").doc(documentId).get();
+  const path = String(snap.data()?.path ?? "");
   if (!snap.exists || snap.data()?.employeeId !== employeeId) throw new ApiError(404, "Document was not found.");
-  await deleteStoredFile(String(snap.data()?.path ?? ""));
+  const kind = String(snap.data()?.kind ?? "document");
   await snap.ref.delete();
-  await audit(actor, { action: "employee.document_delete", entity: "employees", entityId: employeeId, summary: `Removed a ${snap.data()?.kind ?? "document"}.` });
+  if (ownsDocumentPath(employeeId, path)) await deleteStoredFile(path);
+  await audit(actor, { action: "employee.document_delete", entity: "employees", entityId: employeeId, summary: `Removed a ${kind}.` });
 }

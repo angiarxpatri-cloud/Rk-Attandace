@@ -116,6 +116,7 @@ export async function establishSession(idToken: string, remember = false) {
   try {
     decoded = await adminAuth().verifyIdToken(idToken);
   } catch {
+    rateLimit("session:invalid", 40, 15 * 60_000);
     await audit({ uid: "anonymous", displayName: "Unknown", role: "" }, {
       action: "auth.login_failed",
       entity: "users",

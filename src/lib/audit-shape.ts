@@ -1,5 +1,5 @@
-const SECRET = /password|token|secret|credential|devicekey|keyhash|otp|aadhaar|ifsc|accountnumber|bank/i;
-const FAILURE = /failed|forbidden|blocked|rejected/i;
+const SECRET = /password|token|secret|credential|devicekey|keyhash|otp|aadhaar|ifsc|accountnumber|bank|photourl|downloadurl/i;
+const FAILURE = /failed|forbidden|blocked|attendance\.rejected/i;
 
 export type AuditChange = {
   field: string;
@@ -15,10 +15,21 @@ export function auditResult(action: string, explicit?: string): "success" | "fai
 function plain(value: unknown): string | number | boolean | null {
   if (value == null) return null;
   if (typeof value === "string") return value.slice(0, 120);
-  if (typeof value === "number" || typeof value === "boolean") return value;
+  if (typeof value === "number" || typeof value === "boolean") return Number.isFinite(value) || typeof value === "boolean" ? value : null;
   if (Array.isArray(value)) {
     const text = value.filter((item) => typeof item === "string" || typeof item === "number").join(", ");
     return text.slice(0, 120);
+  }
+  if (typeof value === "object") {
+    const text = Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !SECRET.test(key))
+      .map(([key, item]) => {
+        if (item == null || ["string", "number", "boolean"].includes(typeof item)) return `${key}: ${item ?? "—"}`;
+        return "";
+      })
+      .filter(Boolean)
+      .join("; ");
+    return text ? text.slice(0, 120) : null;
   }
   return null;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge } from "@/components/ui";
@@ -26,6 +26,7 @@ export default function ShiftsPage() {
   const [editing, setEditing] = useState<Shift | null>(null);
   const [assigning, setAssigning] = useState<Shift | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const saving = useRef(false);
   const shifts = useMemo(() => (org.data?.shifts ?? []).filter((shift) => {
     if (activeOnly && !shift.active) return false;
     const needle = query.trim().toLowerCase();
@@ -34,6 +35,8 @@ export default function ShiftsPage() {
   const all = org.data?.shifts ?? [];
 
   async function save(form: FormData, id?: string) {
+    if (saving.current) return;
+    saving.current = true;
     const weeklyOff = WEEKDAYS.map((_, index) => form.get(`off-${index}`) ? index : -1).filter((day) => day >= 0);
     const payload = {
       name: String(form.get("name")),
@@ -56,6 +59,8 @@ export default function ShiftsPage() {
       await overview.reload();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save the shift.");
+    } finally {
+      saving.current = false;
     }
   }
 
@@ -148,7 +153,8 @@ export default function ShiftsPage() {
           ))}
         </div>
         <Button className="mt-4" onClick={async () => {
-          if (!assigning) return;
+          if (!assigning || saving.current) return;
+          saving.current = true;
           const form = new FormData(document.getElementById("assign-shift") as HTMLFormElement);
           const departmentId = String(form.get("departmentId") || "");
           const countLabel = departmentId ? "the selected people and that department" : `${selected.length} employee(s)`;
@@ -161,6 +167,8 @@ export default function ShiftsPage() {
             await overview.reload();
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not save assignments.");
+          } finally {
+            saving.current = false;
           }
         }}>Save assignments</Button>
       </Dialog>

@@ -9,7 +9,7 @@ export async function POST(request: Request) {
   return withApi(async () => {
     const actor = await requireUser(["kiosk", "hr_admin", "super_admin"]);
     const body = await readJson(request, kioskPunchSchema);
-    const deviceKey = await readDeviceKey(body.deviceKey);
+    const deviceKey = await readDeviceKey();
     rateLimit(`punch:${deviceKey.slice(0, 16)}`, 10, 60_000);
     return Response.json(await punchKiosk(actor, { ...body, deviceKey }));
   });

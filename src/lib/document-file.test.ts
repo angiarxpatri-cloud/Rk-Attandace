@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectedDocumentType, documentFileProblem } from "@/lib/document-file";
+import { detectedDocumentType, documentFileProblem, ownsDocumentPath } from "@/lib/document-file";
 
 describe("document files", () => {
   it("recognises the existing allowed file signatures", () => {
@@ -17,5 +17,12 @@ describe("document files", () => {
     expect(documentFileProblem({ type: "application/pdf", size: 5_000_001 })).toMatch(/5 MB/);
     expect(documentFileProblem({ type: "text/plain", size: 100 })).toMatch(/PDF/);
     expect(documentFileProblem({ type: "application/pdf", size: 100 })).toBe("");
+  });
+
+  it("only accepts a file stored under that employee", () => {
+    expect(ownsDocumentPath("emp1", "employee-documents/emp1/file.pdf")).toBe(true);
+    expect(ownsDocumentPath("emp1", "employee-documents/emp2/file.pdf")).toBe(false);
+    expect(ownsDocumentPath("emp1", "employee-documents/emp1/../emp2/file.pdf")).toBe(false);
+    expect(ownsDocumentPath("../emp2", "employee-documents/emp2/file.pdf")).toBe(false);
   });
 });

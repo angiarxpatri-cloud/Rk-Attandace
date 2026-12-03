@@ -7,7 +7,7 @@ The `/kiosk` page is a full-screen web app. It does not lock the Android device.
 - Looks up an employee ID on the server.
 - Asks for the front camera only after the person agrees.
 - Sends the punch with a request id so a retry of the same attempt does not create a second punch.
-- Shows success only after the server responds.
+- Shows success only after the server responds. If that response is lost, the terminal looks the employee up again and confirms the punch only when the server state has moved on.
 - Refuses to save attendance while the tablet is offline.
 - Returns to the welcome screen after the idle time set in Company settings (15–180 seconds).
 

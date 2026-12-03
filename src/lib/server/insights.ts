@@ -31,6 +31,13 @@ function monthEnd(date: string) {
   return addDays(shiftMonths(monthStart(date), 1), -1);
 }
 
+function isCalendarDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  if (!year || !month || !day) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 export async function loadWorkspace(from: string, to: string): Promise<Workspace> {
   const settings = await getSettings();
   const [employeesSnap, attendanceSnap, leaveSnap, departmentSnap, shiftSnap, holidaySnap, assignmentSnap] = await Promise.all([
@@ -71,10 +78,7 @@ function shiftStarted(shift: Shift, settings: CompanySettings, now: Date) {
   const parts = zonedParts(now, settings.timezone);
   const nowMin = parts.hour * 60 + parts.minute;
   const start = minutesFromClock(shift.startTime);
-  const end = minutesFromClock(shift.endTime);
-  const gate = start + shift.graceMinutes;
-  if (end <= start && nowMin < start) return nowMin >= 0;
-  return nowMin >= gate;
+  return nowMin >= start + shift.graceMinutes;
 }
 
 function shiftEnded(shift: Shift, settings: CompanySettings, now: Date) {
@@ -87,9 +91,9 @@ function shiftEnded(shift: Shift, settings: CompanySettings, now: Date) {
 }
 
 export function classify(employee: Employee, date: string, workspace: Workspace): DayKind | null {
-  if (employee.status === "terminated") return null;
   if (employee.joiningDate && date < employee.joiningDate) return null;
   const record = workspace.attendance.get(`${employee.id}_${date}`);
+  if (employee.status === "terminated" && !record) return null;
   if (record) {
     const shift = shiftFor(employee, date, workspace);
     const ended = date < workspace.today || (shift ? shiftEnded(shift, workspace.settings, workspace.now) : true);
@@ -108,7 +112,6 @@ export function classify(employee: Employee, date: string, workspace: Workspace)
   if (covered) return "on_leave";
   if (employee.status !== "active") return null;
   if (date === workspace.today) {
-    const shift = workspace.shifts.get(employee.shiftId);
     if (shift && !shiftStarted(shift, workspace.settings, workspace.now)) return null;
   }
   if (date > workspace.today) return null;
@@ -125,9 +128,13 @@ function peopleFor(workspace: Workspace) {
 
 export async function dashboardSummary(actor: SessionUser, dateInput?: string | null, departmentId = "") {
   const settings = await getSettings();
-  const date = dateInput && /^\d{4}-\d{2}-\d{2}$/.test(dateInput) ? dateInput : companyToday(settings.timezone);
+  const businessToday = companyBusinessDate(settings.timezone, settings.dayBoundary);
+  const date = dateInput && /^\d{4}-\d{2}-\d{2}$/.test(dateInput) ? dateInput : businessToday;
+  if (!isCalendarDate(date)) throw new ApiError(400, "Choose a valid date.");
+  if (date > businessToday) throw new ApiError(400, "Choose today or an earlier attendance day.");
   const from = monthStart(shiftMonths(date, -5));
   const workspace = await loadWorkspace(from, date);
+  if (departmentId && !workspace.departments.has(departmentId)) throw new ApiError(400, "Choose a department from the list.");
   const roster = workspace.employees.filter((employee) => (!departmentId || employee.departmentId === departmentId) && employee.status !== "terminated");
   const active = roster.filter((employee) => employee.status === "active");
   const counts = { present: 0, late: 0, half_day: 0, absent: 0, on_leave: 0, incomplete: 0 };
@@ -253,7 +260,7 @@ export async function dashboardSummary(actor: SessionUser, dateInput?: string | 
       absentToday: counts.absent,
       onLeave: counts.on_leave,
       lateArrivals: counts.late,
-      attendancePercentage: scheduled ? Math.round((attended / scheduled) * 1000) / 10 : 0,
+      attendancePercentage: scheduled ? Math.round((attended / scheduled) * 1000) / 10 : null,
       pendingLeaves,
       pendingLeavesCapped: pendingLeaveSnap.size === 200,
       monthlyPayroll,
@@ -352,7 +359,7 @@ export async function attendanceRegister(dateInput?: string | null) {
     timezone: settings.timezone,
     stats: {
       totalEmployees: rows.length,
-      presentToday: attended.length,
+      presentToday: rows.filter((row) => row.status === "present" || row.status === "incomplete").length,
       absentToday: rows.filter((row) => row.status === "absent").length,
       onLeave: rows.filter((row) => row.status === "on_leave").length,
       lateArrivals: rows.filter((row) => row.lateMinutes > 0).length,
@@ -407,11 +414,12 @@ export async function employeeAttendance(employeeId: string, from: string, to: s
       checkOutVerificationStatus: record?.checkOutVerificationStatus ?? "none",
     }];
   });
-  const sum = (status: string) => days.filter((day) => day.status === status).length;
-  const work = days.reduce((total, day) => total + (day.workMinutes ?? 0), 0);
-  const overtime = days.reduce((total, day) => total + day.overtimeMinutes, 0);
-  const scheduled = days.filter((day) => !["weekly_off", "holiday", "on_leave"].includes(day.status)).length;
-  const attended = days.filter((day) => ["present", "late", "half_day", "incomplete"].includes(day.status)).length;
+  const counted = days.filter((day) => day.date <= workspace.today);
+  const sum = (status: string) => counted.filter((day) => day.status === status).length;
+  const work = counted.reduce((total, day) => total + (day.workMinutes ?? 0), 0);
+  const overtime = counted.reduce((total, day) => total + day.overtimeMinutes, 0);
+  const scheduled = counted.filter((day) => !["weekly_off", "holiday", "on_leave"].includes(day.status)).length;
+  const attended = counted.filter((day) => ["present", "late", "half_day", "incomplete"].includes(day.status)).length;
   const correctionSnap = await adminDb().collection("attendanceCorrections").where("employeeId", "==", employeeId).get();
   const corrections = correctionSnap.docs.flatMap((doc) => {
     const data = doc.data();
@@ -444,8 +452,8 @@ export async function employeeAttendance(employeeId: string, from: string, to: s
       present: sum("present") + sum("incomplete"),
       absent: sum("absent"),
       leave: sum("on_leave"),
-      late: days.filter((day) => day.lateMinutes > 0).length,
-      early: days.filter((day) => day.earlyMinutes > 0).length,
+      late: counted.filter((day) => day.lateMinutes > 0).length,
+      early: counted.filter((day) => day.earlyMinutes > 0).length,
       halfDay: sum("half_day"),
       weeklyOff: sum("weekly_off"),
       holiday: sum("holiday"),
@@ -563,7 +571,7 @@ export async function buildReport(actor: SessionUser, url: URL): Promise<ReportT
   const today = companyToday(settings.timezone);
   const from = url.searchParams.get("from") || today;
   const to = url.searchParams.get("to") || from;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
+  if (!isCalendarDate(from) || !isCalendarDate(to) || from > to) {
     throw new ApiError(400, "Choose a valid date range.");
   }
   if (eachDate(from, to).length > 370) throw new ApiError(400, "Reports are limited to one year.");
@@ -596,7 +604,9 @@ export async function buildReport(actor: SessionUser, url: URL): Promise<ReportT
   if (report === "corrections") return correctionReport(from, to, departmentId, designationId, employeeId, query, settings.timezone);
 
   const workspace = await loadWorkspace(from, to);
-  let employees = peopleFor(workspace);
+  const days = eachDate(from, to);
+  const withPunches = workspace.employees.filter((employee) => employee.status === "terminated" && days.some((date) => workspace.attendance.has(`${employee.id}_${date}`)));
+  let employees = [...peopleFor(workspace), ...withPunches];
   if (departmentId) employees = employees.filter((employee) => employee.departmentId === departmentId);
   if (designationId) employees = employees.filter((employee) => employee.designationId === designationId);
   if (shiftId && report !== "daily") employees = employees.filter((employee) => employee.shiftId === shiftId);

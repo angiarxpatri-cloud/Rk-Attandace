@@ -8,6 +8,7 @@ import { motion } from "framer-motion";
 import {
   BarChart3,
   Bell,
+  Briefcase,
   Building2,
   Calendar,
   CalendarDays,
@@ -19,7 +20,13 @@ import {
   Megaphone,
   ScrollText,
   Tablet,
+  Target,
   Menu,
+  LifeBuoy,
+  Receipt,
+  GraduationCap,
+  UserMinus,
+  Package,
   PanelLeft,
   Settings,
   ShieldCheck,
@@ -43,6 +50,13 @@ type NavItem = { href: string; label: string; icon: React.ComponentType<{ classN
 const adminNav: NavItem[] = [
   { href: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/admin/employees", label: "Employees", icon: Users },
+  { href: "/admin/recruitment", label: "Recruitment", icon: Briefcase },
+  { href: "/admin/performance", label: "Performance", icon: Target },
+  { href: "/admin/assets", label: "Assets", icon: Package },
+  { href: "/admin/helpdesk", label: "Helpdesk", icon: LifeBuoy },
+  { href: "/admin/expenses", label: "Expenses", icon: Receipt },
+  { href: "/admin/training", label: "Training", icon: GraduationCap },
+  { href: "/admin/exit", label: "Exit", icon: UserMinus },
   { href: "/admin/attendance", label: "Attendance", icon: Clock3 },
   { href: "/admin/leaves", label: "Leave Management", icon: CalendarDays },
   { href: "/admin/shifts", label: "Shift Management", icon: Timer },
@@ -67,6 +81,12 @@ const employeeNav: NavItem[] = [
   { href: "/employee/notifications", label: "Updates", icon: Bell },
   { href: "/employee/payslips", label: "Pay", icon: IndianRupee },
   { href: "/employee/profile", label: "Profile", icon: Users },
+  { href: "/employee/performance", label: "Performance", icon: Target },
+  { href: "/employee/assets", label: "Assets", icon: Package },
+  { href: "/employee/helpdesk", label: "Helpdesk", icon: LifeBuoy },
+  { href: "/employee/expenses", label: "Expenses", icon: Receipt },
+  { href: "/employee/training", label: "Training", icon: GraduationCap },
+  { href: "/employee/exit", label: "Exit", icon: UserMinus },
 ];
 
 export function AppShell({ roleGroup, children }: { roleGroup: "admin" | "employee"; children: React.ReactNode }) {
@@ -115,12 +135,12 @@ export function AppShell({ roleGroup, children }: { roleGroup: "admin" | "employ
   return (
     <div className="min-h-screen md:flex">
       {!gated && user ? (
-        <aside className={cn("sticky top-0 hidden h-screen shrink-0 flex-col bg-[#111827] text-slate-200 transition-[width] duration-200 md:flex", collapsed ? "w-[76px]" : "w-[248px]")}>
+        <aside className={cn("sticky top-0 hidden h-screen shrink-0 flex-col bg-[#111827] text-slate-200 transition-[width] duration-200 print:hidden md:flex", collapsed ? "w-[76px]" : "w-[248px]")}>
           <SidebarBody collapsed={collapsed} pathname={pathname} nav={nav} user={user} showCollapse onNavigate={() => undefined} onToggle={toggleCollapsed} onSignOut={async () => { await signOut(); router.replace("/login"); }} />
         </aside>
       ) : null}
       {open && !gated && user ? (
-        <div className="fixed inset-0 z-40 md:hidden">
+        <div className="fixed inset-0 z-40 print:hidden md:hidden">
           <button className="absolute inset-0 bg-slate-950/50" aria-label="Close menu" onClick={() => setMenuPath(null)} />
           <aside className="relative flex h-full w-[min(260px,100%)] min-h-0 flex-col overflow-hidden bg-[#111827] text-slate-200">
             <SidebarBody collapsed={false} pathname={pathname} nav={nav} user={user} showCollapse={false} onNavigate={() => setMenuPath(null)} onToggle={toggleCollapsed} onSignOut={async () => { await signOut(); router.replace("/login"); }} />
@@ -139,12 +159,12 @@ export function AppShell({ roleGroup, children }: { roleGroup: "admin" | "employ
         ) : null}
         {!gated && user ? <Topbar roleGroup={roleGroup} user={user} onMenu={() => setMenuPath(pathname)} onSignOut={async () => { await signOut(); router.replace("/login"); }} /> : null}
         {!gated && user ? <OfflineNotice /> : null}
-        <motion.main key={pathname} initial={{ opacity: 0, y: 8 }} animate={{ opacity: gated ? 0 : 1, y: 0 }} transition={{ duration: 0.22 }} className={cn("mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8", roleGroup === "employee" && "pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8", gated && "invisible")} aria-hidden={gated}>
+        <motion.main key={pathname} initial={{ opacity: 0 }} animate={{ opacity: gated ? 0 : 1 }} transition={{ duration: 0.16 }} className={cn("mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8", roleGroup === "employee" && "pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8", gated && "invisible")} aria-hidden={gated}>
           <Crumbs pathname={pathname} />
           {children}
         </motion.main>
         {roleGroup === "employee" && !gated && user ? (
-          <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
+          <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] print:hidden md:hidden">
             {mobileNav.map((item) => {
               const Icon = item.icon;
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -183,18 +203,18 @@ function SidebarBody({ collapsed, pathname, nav, user, showCollapse, onNavigate,
             <p className="truncate text-[11px] text-slate-400">Serving Healthier Life</p>
           </div>
         )}
-        {showCollapse ? <button className={cn("rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white", collapsed && "hidden")} aria-label="Collapse sidebar" onClick={onToggle}><ChevronLeft className="h-4 w-4" /></button> : null}
+        {showCollapse ? <button className={cn("grid h-10 w-10 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white", collapsed && "hidden")} aria-label="Collapse sidebar" onClick={onToggle}><ChevronLeft className="h-4 w-4" /></button> : null}
       </div>
-      {showCollapse && collapsed ? <button className="mx-auto mb-2 rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Expand sidebar" onClick={onToggle}><PanelLeft className="h-4 w-4" /></button> : null}
+      {showCollapse && collapsed ? <button className="mx-auto mb-2 grid h-10 w-10 place-items-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Expand sidebar" onClick={onToggle}><PanelLeft className="h-4 w-4" /></button> : null}
       <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-2">
         {groupNav(nav).map((group) => (
           <div key={group.label} className="space-y-1">
-            {collapsed ? null : <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">{group.label}</p>}
+            {collapsed ? null : <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">{group.label}</p>}
             {group.items.map((item) => {
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
               const Icon = item.icon;
               return (
-                <Link key={item.href} href={item.href} title={item.label} aria-current={active ? "page" : undefined} onClick={onNavigate} className={cn("flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition", active ? "bg-indigo-500 text-white" : "text-slate-300 hover:bg-white/10 hover:text-white", collapsed && "justify-center px-0")}>
+                <Link key={item.href} href={item.href} title={item.label} aria-current={active ? "page" : undefined} onClick={onNavigate} className={cn("flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition", active ? "bg-indigo-600 text-white" : "text-slate-300 hover:bg-white/10 hover:text-white", collapsed && "justify-center px-0")}>
                   <Icon className="h-4 w-4 shrink-0" />
                   {collapsed ? null : <span className="truncate">{item.label}</span>}
                 </Link>
@@ -222,10 +242,17 @@ function SidebarBody({ collapsed, pathname, nav, user, showCollapse, onNavigate,
 }
 
 function groupNav(nav: NavItem[]) {
-  const order = ["Overview", "People", "Time", "Pay", "Company"];
+  const order = ["Overview", "People", "Hiring", "Performance", "Assets", "Helpdesk", "Expenses", "Training", "Exit", "Time", "Pay", "Company"];
   const grouped = new Map<string, NavItem[]>();
   for (const item of nav) {
     const label = item.href.includes("/dashboard") ? "Overview"
+      : /recruitment/.test(item.href) ? "Hiring"
+      : /performance/.test(item.href) ? "Performance"
+      : /assets/.test(item.href) ? "Assets"
+      : /helpdesk/.test(item.href) ? "Helpdesk"
+      : /expenses/.test(item.href) ? "Expenses"
+      : /training/.test(item.href) ? "Training"
+      : /\/exit/.test(item.href) ? "Exit"
       : /employees|departments|users|profile/.test(item.href) ? "People"
       : /attendance|leaves|shifts|holidays/.test(item.href) ? "Time"
       : /payroll|payslips/.test(item.href) ? "Pay"
@@ -248,7 +275,7 @@ function OfflineNotice() {
     };
   }, []);
   if (!offline) return null;
-  return <p className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-200">No connection. Live records are unavailable, and nothing is saved until the server accepts it.</p>;
+  return <p className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 print:hidden dark:text-amber-200">No connection. Live records are unavailable, and nothing is saved until the server accepts it.</p>;
 }
 
 function Crumbs({ pathname }: { pathname: string }) {
@@ -260,7 +287,7 @@ function Crumbs({ pathname }: { pathname: string }) {
     return { label, href, current: index === parts.length - 1 };
   });
   return (
-    <nav aria-label="Breadcrumb" className="mb-4 truncate text-xs capitalize text-muted">
+    <nav aria-label="Breadcrumb" className="mb-4 truncate text-xs capitalize text-muted print:hidden">
       {items.map((item, index) => (
         <span key={`${item.href}-${index}`}>
           {index > 0 ? " / " : null}
@@ -286,16 +313,17 @@ function Topbar({ roleGroup, user, onMenu, onSignOut }: {
 
   useEffect(() => {
     if (roleGroup !== "admin" || query.trim().length < 2) return;
+    const controller = new AbortController();
     const handle = setTimeout(() => {
-      api<{ items: { id: string; fullName: string; employeeCode: string; departmentName?: string }[] }>(`/api/employees?q=${encodeURIComponent(query)}&status=all`)
+      api<{ items: { id: string; fullName: string; employeeCode: string; departmentName?: string }[] }>(`/api/employees?q=${encodeURIComponent(query)}&status=all`, { signal: controller.signal })
         .then((result) => { setFetched(result.items.slice(0, 6)); setSearched(true); })
-        .catch(() => { setFetched([]); setSearched(true); });
+        .catch((err: unknown) => { if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return; setFetched([]); setSearched(true); });
     }, 220);
-    return () => clearTimeout(handle);
+    return () => { controller.abort(); clearTimeout(handle); };
   }, [query, roleGroup]);
 
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-3 border-b border-line bg-white px-4 py-2 dark:bg-[#111827] sm:px-6">
+    <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center gap-3 border-b border-line bg-white px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] print:hidden dark:bg-[#111827] sm:px-6">
       <button className="grid h-10 w-10 place-items-center rounded-xl border border-line bg-card md:hidden" onClick={onMenu} aria-label="Open menu"><Menu className="h-5 w-5" /></button>
       <div className="flex min-w-0 items-center gap-2 md:hidden">
         <Mark className="h-9 w-9" />

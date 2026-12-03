@@ -27,7 +27,7 @@ type Summary = {
     absentToday: number;
     onLeave: number;
     lateArrivals: number;
-    attendancePercentage: number;
+    attendancePercentage: number | null;
     pendingLeaves: number;
     monthlyPayroll: number | null;
     payrollStatus: string;
@@ -95,12 +95,12 @@ export default function DashboardPage() {
     ["Total employees", data?.stats.totalEmployees, Users, "bg-brand-soft text-brand-ink", "/admin/employees", "Active and inactive. Terminated profiles are excluded."],
     ["Active employees", data?.stats.activeEmployees, Users, "bg-emerald-50 text-emerald-700", "/admin/employees", null],
     ["Inactive employees", data?.stats.inactiveEmployees, UserX, "bg-slate-100 text-slate-600", "/admin/employees", null],
-    ["Present", data?.stats.presentToday, CalendarCheck, "bg-emerald-50 text-emerald-700", "/admin/attendance", change(data?.stats.presentToday, data?.stats.previousPresent)],
+    ["Present", data?.stats.presentToday, CalendarCheck, "bg-emerald-50 text-emerald-700", "/admin/attendance", ["Includes an open punch. Late and half day are separate.", change(data?.stats.presentToday, data?.stats.previousPresent)].filter(Boolean).join(" ")],
     ["Half day", data?.stats.halfDayToday, CalendarCheck, "bg-orange-50 text-orange-700", "/admin/attendance", null],
     ["Absent", data?.stats.absentToday, UserX, "bg-rose-50 text-rose-700", "/admin/attendance", change(data?.stats.absentToday, data?.stats.previousAbsent)],
     ["On leave", data?.stats.onLeave, Palmtree, "bg-violet-50 text-violet-700", "/admin/leaves", null],
     ["Late arrivals", data?.stats.lateArrivals, AlarmClock, "bg-amber-50 text-amber-700", "/admin/reports", null],
-    ["Attendance", data ? `${data.stats.attendancePercentage}%` : "—", Percent, "bg-sky-50 text-sky-700", "/admin/attendance", change(data?.stats.attendancePercentage, data?.stats.previousAttendance)],
+    ["Attendance", data?.stats.attendancePercentage == null ? "—" : `${data.stats.attendancePercentage}%`, Percent, "bg-sky-50 text-sky-700", "/admin/attendance", "Present, open, late, and half day, divided by those plus absent. Weekly off, holiday, approved leave, and a shift that has not started are left out."],
     ["Stored payroll", payrollValue, Banknote, "bg-brand-soft text-brand-ink", "/admin/payroll", data ? `${payrollLabel(data.stats.payrollStatus)}. ${data.stats.payrollScope}` : null],
     ["Pending leave", data?.stats.pendingLeaves, ClipboardList, "bg-amber-50 text-amber-700", "/admin/leaves", null],
     ["Payroll approvals", data?.stats.pendingPayrollApprovals, BadgeCheck, "bg-sky-50 text-sky-700", "/admin/payroll/process", null],

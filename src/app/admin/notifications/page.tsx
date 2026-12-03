@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, EmptyState, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
@@ -17,6 +17,7 @@ export default function AdminNotificationsPage() {
   const org = useApiData<{ departments: Department[] }>("/api/org");
   const settings = useApiData<{ settings: { timezone: string } }>("/api/settings");
   const zone = settings.data?.settings.timezone || "Asia/Kolkata";
+  const sending = useRef(false);
 
   return (
     <div className="space-y-6">
@@ -24,6 +25,8 @@ export default function AdminNotificationsPage() {
       <Card className="p-5">
         <form className="grid gap-3 md:grid-cols-2" onSubmit={async (event) => {
           event.preventDefault();
+          if (sending.current) return;
+          sending.current = true;
           const form = new FormData(event.currentTarget);
           try {
             const result = await postJson<{ count: number }>("/api/notifications", {
@@ -37,6 +40,8 @@ export default function AdminNotificationsPage() {
             await notes.reload();
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not send the notification.");
+          } finally {
+            sending.current = false;
           }
         }}>
           <Field label="Title"><Input name="title" required /></Field>

@@ -3,7 +3,7 @@ import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "@/lib/firebase/admin";
 import { DEFAULT_DEPARTMENTS, DEFAULT_DESIGNATIONS, DEFAULT_SHIFTS, defaultSettings } from "@/lib/defaults";
-import { isValidTimeZone } from "@/lib/time";
+import { isCalendarMonthDay, isValidTimeZone } from "@/lib/time";
 import type { SettingsInput } from "@/lib/validators";
 import type { CompanySettings, KioskDevice, SessionUser } from "@/types";
 import { syncClaims } from "@/lib/server/auth";
@@ -11,8 +11,20 @@ import { audit } from "@/lib/server/audit";
 import { ApiError } from "@/lib/server/http";
 import { iso } from "@/lib/server/mappers";
 import { verificationInfo } from "@/lib/server/face";
+import { bootstrapClaim } from "@/lib/request-guard";
 
 const DOC = "main";
+
+function finite(value: unknown, fallback: number) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function weekdays(value: unknown, fallback: number[]) {
+  if (!Array.isArray(value)) return fallback;
+  const days = [...new Set(value.map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))];
+  return days.length ? days : fallback;
+}
 
 export function hashKey(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -40,33 +52,33 @@ export async function getSettings(): Promise<CompanySettings> {
     logoURL: String(data.logoURL || defaults.logoURL),
     logoPath: String(data.logoPath ?? ""),
     timezone: String(data.timezone ?? defaults.timezone),
-    dayBoundary: String(data.dayBoundary ?? defaults.dayBoundary),
-    leaveYearStart: String(data.leaveYearStart ?? defaults.leaveYearStart),
+    dayBoundary: /^\d{2}:\d{2}$/.test(String(data.dayBoundary ?? "")) ? String(data.dayBoundary) : defaults.dayBoundary,
+    leaveYearStart: isCalendarMonthDay(String(data.leaveYearStart ?? "")) ? String(data.leaveYearStart) : defaults.leaveYearStart,
     employeeCanCancelApproved: data.employeeCanCancelApproved !== false,
-    carryForwardDefault: Number(data.carryForwardDefault ?? defaults.carryForwardDefault),
-    overtimeAfterMinutes: Number(data.overtimeAfterMinutes ?? defaults.overtimeAfterMinutes),
-    sessionTimeoutHours: Number(data.sessionTimeoutHours ?? defaults.sessionTimeoutHours),
-    passwordMinLength: Number(data.passwordMinLength ?? defaults.passwordMinLength),
-    workingDays: Array.isArray(data.workingDays) ? data.workingDays.map(Number) : defaults.workingDays,
-    officeStart: String(data.officeStart ?? defaults.officeStart),
-    officeEnd: String(data.officeEnd ?? defaults.officeEnd),
-    graceMinutes: Number(data.graceMinutes ?? defaults.graceMinutes),
-    halfDayMinMinutes: Number(data.halfDayMinMinutes ?? defaults.halfDayMinMinutes),
-    fullDayMinMinutes: Number(data.fullDayMinMinutes ?? defaults.fullDayMinMinutes),
-    employeeIdPrefix: String(data.employeeIdPrefix ?? defaults.employeeIdPrefix).toUpperCase(),
+    carryForwardDefault: finite(data.carryForwardDefault, defaults.carryForwardDefault),
+    overtimeAfterMinutes: finite(data.overtimeAfterMinutes, defaults.overtimeAfterMinutes),
+    sessionTimeoutHours: finite(data.sessionTimeoutHours, defaults.sessionTimeoutHours),
+    passwordMinLength: finite(data.passwordMinLength, defaults.passwordMinLength),
+    workingDays: weekdays(data.workingDays, defaults.workingDays),
+    officeStart: /^\d{2}:\d{2}$/.test(String(data.officeStart ?? "")) ? String(data.officeStart) : defaults.officeStart,
+    officeEnd: /^\d{2}:\d{2}$/.test(String(data.officeEnd ?? "")) ? String(data.officeEnd) : defaults.officeEnd,
+    graceMinutes: finite(data.graceMinutes, defaults.graceMinutes),
+    halfDayMinMinutes: finite(data.halfDayMinMinutes, defaults.halfDayMinMinutes),
+    fullDayMinMinutes: finite(data.fullDayMinMinutes, defaults.fullDayMinMinutes),
+    employeeIdPrefix: /^[A-Z][A-Z0-9]{1,7}$/.test(String(data.employeeIdPrefix ?? "").toUpperCase()) ? String(data.employeeIdPrefix).toUpperCase() : defaults.employeeIdPrefix,
     leavePolicy: {
-      casual: Number(policy.casual ?? defaults.leavePolicy.casual),
-      sick: Number(policy.sick ?? defaults.leavePolicy.sick),
-      earned: Number(policy.earned ?? defaults.leavePolicy.earned),
-      unpaid: Number(policy.unpaid ?? defaults.leavePolicy.unpaid),
+      casual: finite(policy.casual, defaults.leavePolicy.casual),
+      sick: finite(policy.sick, defaults.leavePolicy.sick),
+      earned: finite(policy.earned, defaults.leavePolicy.earned),
+      unpaid: finite(policy.unpaid, defaults.leavePolicy.unpaid),
     },
     attendanceDevice: {
       allowKiosk: device.allowKiosk !== false,
       requireSelfie: device.requireSelfie !== false,
       requireFacePresence: device.requireFacePresence === true,
       manualVerificationFallback: device.manualVerificationFallback !== false,
-      evidenceRetentionDays: Number(device.evidenceRetentionDays ?? defaults.attendanceDevice.evidenceRetentionDays),
-      kioskIdleSeconds: Math.min(180, Math.max(15, Number(device.kioskIdleSeconds ?? defaults.attendanceDevice.kioskIdleSeconds))),
+      evidenceRetentionDays: finite(device.evidenceRetentionDays, defaults.attendanceDevice.evidenceRetentionDays),
+      kioskIdleSeconds: Math.min(180, Math.max(15, finite(device.kioskIdleSeconds, defaults.attendanceDevice.kioskIdleSeconds))),
     },
     updatedAt: iso(data.updatedAt),
   };
@@ -103,26 +115,61 @@ export function settingsPayload(settings: CompanySettings, role = "super_admin")
   return { settings: settingsForActor(role, settings), verification: role === "super_admin" ? verificationInfo() : { provider: "", configured: false, detail: "" } };
 }
 
+function settingsSnapshot(settings: CompanySettings) {
+  return {
+    companyName: settings.companyName,
+    legalName: settings.legalName,
+    timezone: settings.timezone,
+    dayBoundary: settings.dayBoundary,
+    leaveYearStart: settings.leaveYearStart,
+    employeeCanCancelApproved: settings.employeeCanCancelApproved,
+    carryForwardDefault: settings.carryForwardDefault,
+    overtimeAfterMinutes: settings.overtimeAfterMinutes,
+    sessionTimeoutHours: settings.sessionTimeoutHours,
+    passwordMinLength: settings.passwordMinLength,
+    workingDays: settings.workingDays,
+    officeStart: settings.officeStart,
+    officeEnd: settings.officeEnd,
+    graceMinutes: settings.graceMinutes,
+    halfDayMinMinutes: settings.halfDayMinMinutes,
+    fullDayMinMinutes: settings.fullDayMinMinutes,
+    employeeIdPrefix: settings.employeeIdPrefix,
+    leavePolicy: settings.leavePolicy,
+    allowKiosk: settings.attendanceDevice.allowKiosk,
+    requireSelfie: settings.attendanceDevice.requireSelfie,
+    kioskIdleSeconds: settings.attendanceDevice.kioskIdleSeconds,
+  };
+}
+
 export async function updateSettings(actor: SessionUser, input: SettingsInput) {
   if (actor.role !== "super_admin") throw new ApiError(403, "Only a super administrator can change company settings.");
   if (!isValidTimeZone(input.timezone)) throw new ApiError(400, "That timezone is not recognized.");
   const current = await getSettings();
+  if (input.expectedUpdatedAt && current.updatedAt && input.expectedUpdatedAt !== current.updatedAt) {
+    throw new ApiError(409, "These settings changed after you opened them. Reload the page before saving.");
+  }
+  const next = { ...input };
+  delete next.expectedUpdatedAt;
   await adminDb().collection("companySettings").doc(DOC).set({
-    ...input,
+    ...next,
     logoURL: current.logoURL,
     logoPath: current.logoPath,
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: actor.uid,
   }, { merge: true });
+  const saved = await getSettings();
+  const before = settingsSnapshot(current);
+  const after = settingsSnapshot(saved);
+  const changed = Object.keys(after).filter((key) => JSON.stringify(before[key as keyof typeof before]) !== JSON.stringify(after[key as keyof typeof after]));
   await audit(actor, {
     action: "settings.update",
     entity: "companySettings",
     entityId: DOC,
-    summary: "Updated company settings.",
-    before: { companyName: current.companyName, timezone: current.timezone, graceMinutes: current.graceMinutes, workingDays: current.workingDays },
-    after: { companyName: input.companyName, timezone: input.timezone, graceMinutes: input.graceMinutes, workingDays: input.workingDays },
+    summary: changed.length ? `Updated company settings: ${changed.join(", ")}.` : "Saved company settings without a field change.",
+    before: Object.fromEntries(changed.map((key) => [key, before[key as keyof typeof before]])),
+    after: Object.fromEntries(changed.map((key) => [key, after[key as keyof typeof after]])),
   });
-  return settingsPayload(await getSettings(), actor.role);
+  return settingsPayload(saved, actor.role);
 }
 
 export async function saveLogo(actor: SessionUser, logoURL: string, logoPath: string) {
@@ -160,8 +207,23 @@ export async function bootstrapWorkspace(input: {
   if (!expected) throw new ApiError(503, "Set SETUP_SECRET before creating the first administrator.");
   if (!secretsMatch(input.secret, expected)) throw new ApiError(403, "The setup secret does not match.");
 
+  const lockRef = adminDb().collection("counters").doc("bootstrap");
+  await adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(lockRef);
+    const data = snap.data() ?? {};
+    const verdict = bootstrapClaim(snap.exists ? { pending: data.pending === true, done: data.done === true, startedAtMs: Number(data.startedAtMs ?? 0) } : null, Date.now());
+    if (verdict !== "claim") throw new ApiError(409, "This workspace already has an administrator.");
+    tx.set(lockRef, { pending: true, done: false, startedAtMs: Date.now(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  });
+
+  let createdUid = "";
+  let committed = false;
+  try {
   const existing = await adminDb().collection("users").limit(1).get();
-  if (!existing.empty) throw new ApiError(409, "This workspace already has an administrator.");
+  if (!existing.empty) {
+    await lockRef.set({ pending: false, done: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    throw new ApiError(409, "This workspace already has an administrator.");
+  }
 
   const timezone = process.env.COMPANY_TIMEZONE || "Asia/Kolkata";
   const created = await adminAuth().createUser({
@@ -169,6 +231,7 @@ export async function bootstrapWorkspace(input: {
     password: input.password,
     displayName: input.fullName,
   });
+  createdUid = created.uid;
 
   const db = adminDb();
   const batch = db.batch();
@@ -225,8 +288,21 @@ export async function bootstrapWorkspace(input: {
     createdAt: FieldValue.serverTimestamp(),
   });
   await batch.commit();
+  committed = true;
+  await lockRef.set({ pending: false, done: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   await syncClaims(created.uid, "super_admin", null);
   return { uid: created.uid };
+  } catch (error) {
+    if (createdUid && !committed) {
+      try {
+        await adminAuth().deleteUser(createdUid);
+      } catch {
+        throw new ApiError(500, "Setup did not finish, and the new administrator login could not be removed. Disable that login before trying again.");
+      }
+    }
+    if (!committed) await lockRef.set({ pending: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function listDevices(): Promise<KioskDevice[]> {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { StatCard } from "@/components/stat-card";
@@ -22,6 +22,8 @@ const PAGE_SIZE = 8;
 export default function EmployeesPage() {
   const { user } = useAuth();
   const [q, setQ] = useState("");
+  const [query, setQuery] = useState("");
+  const searchTimer = useRef<number | null>(null);
   const [status, setStatus] = useState("all");
   const [departmentId, setDepartmentId] = useState("");
   const [designationId, setDesignationId] = useState("");
@@ -34,7 +36,7 @@ export default function EmployeesPage() {
   const [pendingDelete, setPendingDelete] = useState<Employee | null>(null);
   const [preview, setPreview] = useState<{ total: number; valid: number; invalid: number; rows: { row: number; name: string; email: string; employeeCode: string; errors: string[]; valid: boolean }[] } | null>(null);
   const org = useApiData<{ departments: Department[]; designations: Designation[] }>("/api/org");
-  const path = `/api/employees?status=${status}&q=${encodeURIComponent(q)}&departmentId=${departmentId}&designationId=${designationId}&from=${from}&to=${to}`;
+  const path = `/api/employees?status=${status}&q=${encodeURIComponent(query)}&departmentId=${departmentId}&designationId=${designationId}&from=${from}&to=${to}`;
   const { data, error, loading, reload } = useApiData<Directory>(path);
   const items = useMemo(() => {
     const rows = [...(data?.items ?? [])];
@@ -123,7 +125,12 @@ export default function EmployeesPage() {
       </div>
       <Card className="p-4">
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          <Field label="Search"><Input placeholder="Name, employee ID, email, or phone" value={q} onChange={(event) => { setQ(event.target.value); setPage(0); }} /></Field>
+          <Field label="Search"><Input placeholder="Name, employee ID, email, or phone" value={q} onChange={(event) => {
+            const value = event.target.value;
+            setQ(value);
+            if (searchTimer.current) window.clearTimeout(searchTimer.current);
+            searchTimer.current = window.setTimeout(() => { setQuery(value); setPage(0); }, 300);
+          }} /></Field>
           <Field label="Status"><Select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}>
             <option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="terminated">Terminated</option>
           </Select></Field>
@@ -270,7 +277,7 @@ export default function EmployeesPage() {
           </>
         )}
       </Card>
-      <Dialog open={pendingDelete != null} onClose={() => setPendingDelete(null)} title="Delete this employee?" description="This is permanent and only works when there is no attendance history. Deactivate is the usual choice.">
+      <Dialog open={pendingDelete != null} onClose={() => setPendingDelete(null)} title="Delete this employee?" description="This is permanent. It is refused when attendance, leave, payroll, asset, or expense history exists. Deactivate is the usual choice.">
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={() => setPendingDelete(null)}>Cancel</Button>
           <Button variant="danger" onClick={async () => {

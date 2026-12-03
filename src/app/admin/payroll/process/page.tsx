@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, StatusBadge } from "@/components/ui";
@@ -17,9 +17,12 @@ export default function PayrollProcessPage() {
   const [adjusting, setAdjusting] = useState<RecordRow | null>(null);
   const [viewing, setViewing] = useState<RecordRow | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const acting = useRef(false);
   const steps = ["Select month", "Calculate", "Review", "Correct", "Submit", "Approve", "Finalize"];
 
   async function act(action: string) {
+    if (acting.current) return;
+    acting.current = true;
     try {
       await postJson("/api/payroll/runs", { period, action });
       toast.success(action === "calculate" ? "Payroll calculated" : "Payroll updated");
@@ -27,6 +30,8 @@ export default function PayrollProcessPage() {
       await preview.reload();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update payroll.");
+    } finally {
+      acting.current = false;
     }
   }
 

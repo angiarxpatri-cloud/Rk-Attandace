@@ -32,6 +32,14 @@ export function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+export function internalPath(href: string) {
+  const value = href.trim();
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("://") || value.includes("\\")) return "";
+  if (value.split(/[?#]/)[0]?.split("/").includes("..")) return "";
+  if (/[\u0000-\u001F]/.test(value)) return "";
+  return value.slice(0, 160);
+}
+
 export function filenameFromDisposition(header: string | null, fallback: string) {
   if (!header) return fallback;
   const match = header.match(/filename="([^"]+)"/);

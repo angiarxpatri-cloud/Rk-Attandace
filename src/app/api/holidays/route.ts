@@ -4,7 +4,7 @@ import { audit } from "@/lib/server/audit";
 import { adminDb } from "@/lib/firebase/admin";
 import { ApiError, readJson, withApi } from "@/lib/server/http";
 import { createBulkNotifications } from "@/lib/server/notify";
-import { holidayClash } from "@/lib/holiday";
+import { holidayClash, holidayOccurrence } from "@/lib/holiday";
 import { mapHoliday } from "@/lib/server/policies";
 import { getSettings } from "@/lib/server/settings";
 import { companyToday } from "@/lib/time";
@@ -31,7 +31,12 @@ export async function POST(request: Request) {
   return withApi(async () => {
     const actor = await requireAdmin();
     const input = await readJson(request, holidaySchema);
-    if (input.scope === "department" && !input.departmentId) throw new ApiError(400, "Choose a department for a department holiday.");
+    if (!holidayOccurrence({ ...input, recurring: false }, input.date.slice(0, 4))) throw new ApiError(400, "That date is not a real calendar day.");
+    if (input.scope === "department") {
+      if (!input.departmentId) throw new ApiError(400, "Choose a department for a department holiday.");
+      const department = await adminDb().collection("departments").doc(input.departmentId).get();
+      if (!department.exists) throw new ApiError(400, "Choose a department that exists.");
+    }
     const existing = (await adminDb().collection("holidays").get()).docs.map((doc) => mapHoliday(doc.id, doc.data()));
     if (existing.some((item) => holidayClash(item, input))) throw new ApiError(409, "A holiday for that audience already exists on that date.");
     const ref = adminDb().collection("holidays").doc();

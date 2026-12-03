@@ -40,3 +40,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local backup artifacts — never commit database or file copies
+/backups/
+*.firestore-backup.json
+*.auth-export.json

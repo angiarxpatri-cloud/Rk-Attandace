@@ -9,6 +9,7 @@ import { AuthShell } from "@/components/auth-shell";
 import { PasswordField } from "@/components/password-field";
 import { Button, Field } from "@/components/ui";
 import { authErrorMessage } from "@/lib/auth-errors";
+import { PASSWORD_CREATE_MIN } from "@/lib/content-security";
 import { firebaseAuth } from "@/lib/firebase";
 
 export default function ResetPasswordPage() {
@@ -27,6 +28,7 @@ function ResetPasswordScreen() {
   const [pending, setPending] = useState(false);
   const [checking, setChecking] = useState(Boolean(code));
   const [error, setError] = useState("");
+  const [minLength, setMinLength] = useState(PASSWORD_CREATE_MIN);
 
   useEffect(() => {
     if (!code) return;
@@ -46,6 +48,18 @@ function ResetPasswordScreen() {
     };
   }, [code]);
 
+  useEffect(() => {
+    let active = true;
+    fetch("/api/setup/status")
+      .then((response) => response.json())
+      .then((body: { passwordMinLength?: number }) => {
+        const length = Number(body.passwordMinLength);
+        if (active && Number.isInteger(length) && length >= PASSWORD_CREATE_MIN && length <= 64) setMinLength(length);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -53,6 +67,10 @@ function ResetPasswordScreen() {
     const next = String(form.get("next"));
     if (next !== String(form.get("confirm"))) {
       setError("New passwords do not match.");
+      return;
+    }
+    if (next.length < minLength) {
+      setError(`Use at least ${minLength} characters.`);
       return;
     }
     setPending(true);
@@ -78,8 +96,8 @@ function ResetPasswordScreen() {
       {checking ? <p className="mt-8 text-sm text-muted">Checking the reset link…</p> : null}
       {code && !checking && !error ? (
         <form method="post" action="/login/reset" onSubmit={onSubmit} className="mt-8 space-y-4">
-          <Field label="New password"><PasswordField name="next" autoComplete="new-password" minLength={8} required /></Field>
-          <Field label="Confirm new password"><PasswordField name="confirm" autoComplete="new-password" minLength={8} required /></Field>
+          <Field label="New password"><PasswordField name="next" autoComplete="new-password" minLength={minLength} required /></Field>
+          <Field label="Confirm new password"><PasswordField name="confirm" autoComplete="new-password" minLength={minLength} required /></Field>
           <Button className="w-full" disabled={pending}>
             {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             {pending ? "Saving…" : "Update password"}

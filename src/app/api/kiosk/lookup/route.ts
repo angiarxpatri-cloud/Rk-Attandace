@@ -9,7 +9,7 @@ export async function POST(request: Request) {
   return withApi(async () => {
     await requireUser(["kiosk", "hr_admin", "super_admin"]);
     const body = await readJson(request, kioskLookupSchema);
-    const deviceKey = await readDeviceKey(body.deviceKey);
+    const deviceKey = await readDeviceKey();
     rateLimit(`lookup:${deviceKey.slice(0, 16)}`, 30, 60_000);
     return Response.json(await lookupKiosk({ employeeCode: body.employeeCode, deviceKey }));
   });

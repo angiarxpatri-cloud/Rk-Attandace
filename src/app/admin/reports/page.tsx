@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApiData } from "@/components/use-api";
 import { Button, Card, EmptyState, Field, Input, PageHeader, Select } from "@/components/ui";
@@ -44,6 +44,8 @@ const HINTS: Record<string, string> = {
   upcoming: "Approved leave that starts today or later and overlaps the selected range.",
   holiday: "Company holidays, plus department holidays when a department is selected.",
   audit: "Activity stored in the audit log. HR does not see sign-in or password events.",
+  monthly: "Present includes an open punch. Late and half day stay in their own columns. A terminated profile appears only for days that still have an attendance record.",
+  daily: "A terminated profile appears only for days that still have an attendance record. Days before a shift starts are not marked absent.",
 };
 
 type Preview = ReportTable & { total?: number; page?: number; pageSize?: number; generatedAt?: string };
@@ -67,6 +69,7 @@ export default function ReportsPage() {
   const [columns, setColumns] = useState<string[]>([]);
   const [table, setTable] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
+  const exporting = useRef(false);
   const [saved, setSaved] = useState<SavedReport[]>(() => {
     if (typeof window === "undefined") return [];
     try { return JSON.parse(localStorage.getItem("rk-report-configs") || "[]") as SavedReport[]; } catch { return []; }
@@ -92,19 +95,21 @@ export default function ReportsPage() {
   }
 
   async function download(format: "xlsx" | "pdf" | "csv") {
-    let response: Response;
+    if (exporting.current) return;
+    exporting.current = true;
     try {
-      response = await fetch(query(format));
+      const response = await fetch(query(format));
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({ error: "Export failed" }));
+        toast.error(payload.error || "Export failed");
+        return;
+      }
+      downloadBlob(await response.blob(), filenameFromDisposition(response.headers.get("Content-Disposition"), `report.${format}`));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Export failed");
-      return;
+    } finally {
+      exporting.current = false;
     }
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({ error: "Export failed" }));
-      toast.error(payload.error || "Export failed");
-      return;
-    }
-    downloadBlob(await response.blob(), filenameFromDisposition(response.headers.get("Content-Disposition"), `report.${format}`));
   }
 
   function applyRange(preset: "today" | "week" | "month" | "previous") {
@@ -166,7 +171,7 @@ export default function ReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader eyebrow="Insight" title="Reports" description="Preview a report, then export the same rows to Excel, PDF, or CSV. Exports follow the filters on this page." />
-      <Card className="space-y-4 p-4">
+      <Card className="space-y-4 p-4 print:hidden">
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <Field label="Report"><Select value={type} onChange={(event) => { setType(event.target.value); setStatus(""); setPage(1); setColumns([]); setSort(""); setTable(null); }}>{GROUPS.map(([group, items]) => <optgroup key={group} label={group}>{items.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</optgroup>)}</Select></Field>
           {showDates ? <Field label="From"><Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></Field> : null}

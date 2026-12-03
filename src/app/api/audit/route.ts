@@ -1,4 +1,4 @@
-import { auditCsv, listAudit } from "@/lib/server/audit";
+import { audit, auditCsv, listAudit } from "@/lib/server/audit";
 import { requireUser } from "@/lib/server/auth";
 import { ApiError, withApi } from "@/lib/server/http";
 
@@ -8,6 +8,13 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const listed = await listAudit(actor, url, url.searchParams.get("format") === "csv" ? { pageSize: 1000, scanCap: 2000 } : undefined);
     if (url.searchParams.get("format") === "csv") {
+      await audit(actor, {
+        action: "audit.export",
+        module: "auditLogs",
+        entity: "auditLogs",
+        entityId: "export",
+        summary: `Exported ${listed.items.length} audit rows.`,
+      });
       return new Response(auditCsv(listed.items), {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",

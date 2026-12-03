@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/server/auth";
 import { audit } from "@/lib/server/audit";
 import { adminDb } from "@/lib/firebase/admin";
 import { ApiError, readJson, withApi } from "@/lib/server/http";
-import { holidayClash, holidayObserved } from "@/lib/holiday";
+import { holidayClash, holidayObserved, holidayOccurrence } from "@/lib/holiday";
 import { mapHoliday } from "@/lib/server/policies";
 import { getSettings } from "@/lib/server/settings";
 import { companyToday } from "@/lib/time";
@@ -22,7 +22,12 @@ export async function PATCH(request: Request, context: Context) {
     const current = mapHoliday(snap.id, snap.data() ?? {});
     const settings = await getSettings();
     const today = companyToday(settings.timezone);
-    if (input.scope === "department" && !input.departmentId) throw new ApiError(400, "Choose a department for a department holiday.");
+    if (!holidayOccurrence({ ...input, recurring: false }, input.date.slice(0, 4))) throw new ApiError(400, "That date is not a real calendar day.");
+    if (input.scope === "department") {
+      if (!input.departmentId) throw new ApiError(400, "Choose a department for a department holiday.");
+      const department = await adminDb().collection("departments").doc(input.departmentId).get();
+      if (!department.exists) throw new ApiError(400, "Choose a department that exists.");
+    }
     if (holidayObserved(current, today)) {
       const dateChanged = current.recurring ? input.date.slice(5) !== current.date.slice(5) : input.date !== current.date;
       const audienceChanged = input.scope !== current.scope || input.departmentId !== current.departmentId || input.recurring !== current.recurring;

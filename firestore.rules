@@ -39,6 +39,9 @@ service cloud.firestore {
       allow read: if isHR() || (isEmployee() && resource.data.authUid == request.auth.uid);
       allow write: if false;
     }
+    match /leaveGates/{employeeId} {
+      allow read, write: if false;
+    }
     match /leaveBalances/{employeeId} {
       allow read: if isHR() || (isEmployee() && get(/databases/$(database)/documents/employees/$(employeeId)).data.authUid == request.auth.uid);
       allow write: if false;
@@ -126,6 +129,240 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /pushTokens/{id} {
+      allow read, write: if false;
+    }
+    match /jobOpenings/{id} {
+      allow read, write: if false;
+    }
+    match /candidates/{id} {
+      allow read, write: if false;
+    }
+    match /jobApplications/{id} {
+      allow read, write: if false;
+    }
+    match /interviews/{id} {
+      allow read, write: if false;
+    }
+    match /interviewFeedback/{id} {
+      allow read, write: if false;
+    }
+    match /jobOffers/{id} {
+      allow read, write: if false;
+    }
+    match /recruitmentDocuments/{id} {
+      allow read, write: if false;
+    }
+    match /recruitmentActivities/{id} {
+      allow read, write: if false;
+    }
+    match /performancePolicy/{id} {
+      allow read, write: if false;
+    }
+    match /performanceCycles/{id} {
+      allow read, write: if false;
+    }
+    match /performanceReviews/{id} {
+      allow read, write: if false;
+    }
+    match /employeeGoals/{id} {
+      allow read, write: if false;
+    }
+    match /developmentPlans/{id} {
+      allow read, write: if false;
+    }
+    match /trainingRecommendations/{id} {
+      allow read, write: if false;
+    }
+    match /appraisalProposals/{id} {
+      allow read, write: if false;
+    }
+    match /appraisalRecords/{id} {
+      allow read, write: if false;
+    }
+    match /performanceDocuments/{id} {
+      allow read, write: if false;
+    }
+    match /performanceActivities/{id} {
+      allow read, write: if false;
+    }
+    match /assetCategories/{id} {
+      allow read, write: if false;
+    }
+    match /assets/{id} {
+      allow read, write: if false;
+    }
+    match /assetAllocations/{id} {
+      allow read, write: if false;
+    }
+    match /assetReturns/{id} {
+      allow read, write: if false;
+    }
+    match /assetMaintenance/{id} {
+      allow read, write: if false;
+    }
+    match /assetVendors/{id} {
+      allow read, write: if false;
+    }
+    match /softwareLicenses/{id} {
+      allow read, write: if false;
+    }
+    match /licenseAssignments/{id} {
+      allow read, write: if false;
+    }
+    match /inventoryItems/{id} {
+      allow read, write: if false;
+    }
+    match /inventoryTransactions/{id} {
+      allow read, write: if false;
+    }
+    match /assetAudits/{id} {
+      allow read, write: if false;
+    }
+    match /assetAuditLines/{id} {
+      allow read, write: if false;
+    }
+    match /assetDisposals/{id} {
+      allow read, write: if false;
+    }
+    match /assetFiles/{id} {
+      allow read, write: if false;
+    }
+    match /assetActivities/{id} {
+      allow read, write: if false;
+    }
+    match /assetSettings/{id} {
+      allow read, write: if false;
+    }
+    match /supportCategories/{id} {
+      allow read, write: if false;
+    }
+    match /supportTickets/{id} {
+      allow read, write: if false;
+    }
+    match /ticketComments/{id} {
+      allow read, write: if false;
+    }
+    match /ticketAttachments/{id} {
+      allow read, write: if false;
+    }
+    match /ticketAssignments/{id} {
+      allow read, write: if false;
+    }
+    match /ticketStatusHistory/{id} {
+      allow read, write: if false;
+    }
+    match /supportTeams/{id} {
+      allow read, write: if false;
+    }
+    match /supportSlaPolicies/{id} {
+      allow read, write: if false;
+    }
+    match /ticketEscalations/{id} {
+      allow read, write: if false;
+    }
+    match /ticketFeedback/{id} {
+      allow read, write: if false;
+    }
+    match /knowledgeBaseArticles/{id} {
+      allow read, write: if false;
+    }
+    match /helpdeskActivities/{id} {
+      allow read, write: if false;
+    }
+    match /helpdeskSettings/{id} {
+      allow read, write: if false;
+    }
+    match /expenseCategories/{id} {
+      allow read, write: if false;
+    }
+    match /expenseClaims/{id} {
+      allow read, write: if false;
+    }
+    match /expenseApprovals/{id} {
+      allow read, write: if false;
+    }
+    match /expenseFiles/{id} {
+      allow read, write: if false;
+    }
+    match /reimbursementPayments/{id} {
+      allow read, write: if false;
+    }
+    match /travelAdvances/{id} {
+      allow read, write: if false;
+    }
+    match /expenseActivities/{id} {
+      allow read, write: if false;
+    }
+    match /expenseSettings/{id} {
+      allow read, write: if false;
+    }
+    match /trainingCategories/{id} {
+      allow read, write: if false;
+    }
+    match /trainingCourses/{id} {
+      allow read, write: if false;
+    }
+    match /trainingFiles/{id} {
+      allow read, write: if false;
+    }
+    match /trainingEnrollments/{id} {
+      allow read, write: if false;
+    }
+    match /trainingAssessments/{id} {
+      allow read, write: if false;
+    }
+    match /trainingAttempts/{id} {
+      allow read, write: if false;
+    }
+    match /trainingCertificates/{id} {
+      allow read, write: if false;
+    }
+    match /trainingSessions/{id} {
+      allow read, write: if false;
+    }
+    match /trainingActivities/{id} {
+      allow read, write: if false;
+    }
+    match /trainingSettings/{id} {
+      allow read, write: if false;
+    }
+    match /exitSettings/{id} {
+      allow read, write: if false;
+    }
+    match /exitReasons/{id} {
+      allow read, write: if false;
+    }
+    match /resignationRequests/{id} {
+      allow read, write: if false;
+    }
+    match /resignationApprovals/{id} {
+      allow read, write: if false;
+    }
+    match /exitClearanceTemplates/{id} {
+      allow read, write: if false;
+    }
+    match /exitClearanceTasks/{id} {
+      allow read, write: if false;
+    }
+    match /exitInterviews/{id} {
+      allow read, write: if false;
+    }
+    match /handoverTasks/{id} {
+      allow read, write: if false;
+    }
+    match /finalSettlements/{id} {
+      allow read, write: if false;
+    }
+    match /exitDocuments/{id} {
+      allow read, write: if false;
+    }
+    match /exitOffboarding/{id} {
+      allow read, write: if false;
+    }
+    match /exitFiles/{id} {
+      allow read, write: if false;
+    }
+    match /exitActivities/{id} {
       allow read, write: if false;
     }
   }
