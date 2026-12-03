@@ -32,7 +32,7 @@ export function hashKey(value: string) {
 
 export async function getSettings(): Promise<CompanySettings> {
   const snap = await adminDb().collection("companySettings").doc(DOC).get();
-  const defaults = defaultSettings("RK Life Care Inc", process.env.COMPANY_TIMEZONE || "Asia/Kolkata");
+  const defaults = defaultSettings("RK Life Care Inc", process.env["COMPANY_TIMEZONE"] || "Asia/Kolkata");
   if (!snap.exists) return defaults;
   const data = snap.data() ?? {};
   const device = (data.attendanceDevice ?? {}) as Record<string, unknown>;
@@ -203,7 +203,7 @@ export async function bootstrapWorkspace(input: {
   password: string;
   companyName: string;
 }) {
-  const expected = process.env.SETUP_SECRET;
+  const expected = process.env["SETUP_SECRET"];
   if (!expected) throw new ApiError(503, "Set SETUP_SECRET before creating the first administrator.");
   if (!secretsMatch(input.secret, expected)) throw new ApiError(403, "The setup secret does not match.");
 
@@ -225,7 +225,7 @@ export async function bootstrapWorkspace(input: {
     throw new ApiError(409, "This workspace already has an administrator.");
   }
 
-  const timezone = process.env.COMPANY_TIMEZONE || "Asia/Kolkata";
+  const timezone = process.env["COMPANY_TIMEZONE"] || "Asia/Kolkata";
   const created = await adminAuth().createUser({
     email: input.email,
     password: input.password,
