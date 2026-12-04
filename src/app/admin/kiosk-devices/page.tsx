@@ -35,7 +35,12 @@ export default function KioskDevicesPage() {
           <Field label="Gate location"><Input name="location" placeholder="Main entrance" required /></Field>
           <div className="md:self-end"><Button type="submit">Register</Button></div>
         </form>
-        {deviceKey ? <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 font-mono text-sm text-amber-900">Device key, shown once: {deviceKey}</p> : null}
+        {deviceKey ? (
+          <div className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-amber-900">
+            <p className="text-sm">Copy this key now. It is shown only this once. Paste the whole line if that is easier.</p>
+            <input readOnly value={deviceKey} onFocus={(event) => event.currentTarget.select()} className="mt-2 h-11 w-full rounded-lg border border-amber-200 bg-white px-3 font-mono text-sm" />
+          </div>
+        ) : null}
       </Card>
       <Card>
         {devices.loading ? <p className="p-6 text-sm text-muted">Loading devices…</p> : devices.error ? <EmptyState title="Devices unavailable" body={devices.error} /> : (devices.data?.items.length ?? 0) === 0 ? <EmptyState title="No terminals yet" body="Register the tablet that sits at the gate." /> : (

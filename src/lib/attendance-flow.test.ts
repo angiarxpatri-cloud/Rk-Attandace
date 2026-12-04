@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lateMinutesFor, punchAttendanceDate, resolveAttendance, workedMinutes } from "@/lib/attendance-calc";
-import { facePresenceResult, punchAlreadyRecorded } from "@/lib/kiosk-flow";
+import { facePresenceResult, normalizeDeviceKey, punchAlreadyRecorded } from "@/lib/kiosk-flow";
 import type { Shift } from "@/types";
 
 const shift = {
@@ -48,5 +48,11 @@ describe("kiosk attendance rules", () => {
     expect(punchAlreadyRecorded("check_in", "check_in")).toBe(false);
     expect(punchAlreadyRecorded("check_out", "completed")).toBe(true);
     expect(punchAlreadyRecorded("check_out", "check_out")).toBe(false);
+  });
+
+  it("reads a kiosk key from the whole copied line", () => {
+    const key = "kiosk_abcdefghijklmnopqrstuvwxyz12";
+    expect(normalizeDeviceKey(`Device key, shown once: ${key}`)).toBe(key);
+    expect(normalizeDeviceKey(`  ${key}  `)).toBe(key);
   });
 });

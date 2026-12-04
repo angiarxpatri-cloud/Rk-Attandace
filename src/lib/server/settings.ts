@@ -12,6 +12,7 @@ import { ApiError } from "@/lib/server/http";
 import { iso } from "@/lib/server/mappers";
 import { verificationInfo } from "@/lib/server/face";
 import { bootstrapClaim } from "@/lib/request-guard";
+import { normalizeDeviceKey } from "@/lib/kiosk-flow";
 
 const DOC = "main";
 
@@ -363,7 +364,8 @@ export async function setDeviceActive(actor: SessionUser, id: string, active: bo
 }
 
 export async function requireDevice(deviceKey: string) {
-  const snap = await adminDb().collection("kioskDevices").where("keyHash", "==", hashKey(deviceKey)).limit(1).get();
+  const key = normalizeDeviceKey(deviceKey);
+  const snap = await adminDb().collection("kioskDevices").where("keyHash", "==", hashKey(key)).limit(1).get();
   if (snap.empty) throw new ApiError(401, "This terminal is not registered. Ask HR for a kiosk key.");
   const doc = snap.docs[0];
   if (doc.data().active === false) throw new ApiError(403, "This terminal has been disabled by HR.");

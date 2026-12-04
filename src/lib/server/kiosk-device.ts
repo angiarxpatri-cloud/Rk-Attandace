@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { ApiError } from "@/lib/server/http";
 import { requireDevice } from "@/lib/server/settings";
+import { normalizeDeviceKey } from "@/lib/kiosk-flow";
 
 export const DEVICE_COOKIE = "hrms_kiosk";
 export const DEVICE_MAX_AGE = 60 * 60 * 24 * 30;
@@ -24,8 +25,9 @@ export async function pairedDevice() {
 }
 
 export async function pairDevice(deviceKey: string) {
-  const device = await requireDevice(deviceKey);
-  (await cookies()).set(DEVICE_COOKIE, deviceKey, {
+  const key = normalizeDeviceKey(deviceKey);
+  const device = await requireDevice(key);
+  (await cookies()).set(DEVICE_COOKIE, key, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",

@@ -217,8 +217,8 @@ export default function KioskPage() {
         }}>
           <BrandLogo className="h-16 rounded-xl" />
           <h1 className="mt-6 text-3xl font-semibold">Pair this terminal</h1>
-          <p className="mt-2 text-sm text-slate-400">Enter the device key from Kiosk devices. It is kept in a secure cookie, not in browser storage.</p>
-          <input name="key" required className="mt-6 h-14 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-lg outline-none" placeholder="kiosk_…" />
+          <p className="mt-2 text-sm text-slate-400">Paste the key from Kiosk devices. It starts with kiosk_. The short terminal id on that page is not the key.</p>
+          <input name="key" required autoComplete="off" className="mt-6 h-14 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-lg outline-none" placeholder="kiosk_…" />
           {message ? <p className="mt-3 text-sm text-amber-200">{message}</p> : null}
           <button className="mt-4 h-16 w-full rounded-2xl bg-brand-fill text-lg font-medium text-white">Pair terminal</button>
         </form>

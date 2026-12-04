@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { requireUser } from "@/lib/server/auth";
-import { readJson, withApi } from "@/lib/server/http";
+import { ApiError, readJson, withApi } from "@/lib/server/http";
 import { rateLimit } from "@/lib/server/rate-limit";
+import { normalizeDeviceKey } from "@/lib/kiosk-flow";
 import { clearDevice, pairDevice, pairedDevice } from "@/lib/server/kiosk-device";
 
 export async function GET() {
@@ -17,7 +18,11 @@ export async function POST(request: Request) {
     await requireUser(["kiosk", "hr_admin", "super_admin"]);
     rateLimit("kiosk:pair", 20, 10 * 60_000);
     const input = await readJson(request, z.object({ deviceKey: z.string().min(10) }));
-    return Response.json(await pairDevice(input.deviceKey));
+    const deviceKey = normalizeDeviceKey(input.deviceKey);
+    if (!deviceKey.startsWith("kiosk_")) {
+      throw new ApiError(400, "Paste the key that starts with kiosk_. The short terminal id on the Kiosk devices page is not the key. If that key is gone, register the terminal again.");
+    }
+    return Response.json(await pairDevice(deviceKey));
   });
 }
 

@@ -1,3 +1,9 @@
+/** Pull the device key out of a pasted line such as "Device key, shown once: kiosk_…". */
+export function normalizeDeviceKey(value: string) {
+  const match = value.trim().match(/kiosk_[A-Za-z0-9_-]{20,}/);
+  return match?.[0] ?? value.trim();
+}
+
 export function facePresenceResult(input: { required: boolean; detectorAvailable: boolean; faceCount: number | null }) {
   if (!input.required) return { accept: true, message: "" };
   if (!input.detectorAvailable) {
